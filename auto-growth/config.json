@@ -1,0 +1,21 @@
+{
+  "mode": "paper",
+  "liveTrading": false,
+  "initialBalanceUSDT": 20,
+  "market": "perpetual",
+  "direction": "long",
+  "leverage": 3,
+  "universe": {
+    "limit": 10,
+    "ranking": "market_cap",
+    "excludeStablecoins": true,
+    "requireAsterListing": true
+  },
+  "maxPositions": 1,
+  "scanSeconds": 60,
+  "dailyLossLimitUSDT": 0.2,
+  "totalLossLimitUSDT": 1,
+  "reinvest": true,
+  "manualOrders": "never_touch",
+  "requireIndependentAccountForLive": true
+}
