@@ -7,7 +7,7 @@ function nextNonce(){const now=Date.now()*1000;lastNonce=Math.max(now,lastNonce+
 function verifyAgent(creds){const wallet=new Wallet("0x"+creds.agentPrivateKey.replace(/^0x/,""));if(wallet.address.toLowerCase()!==creds.agentAddress.toLowerCase())throw Error("La clé privée ne correspond pas à l'adresse publique Agent. Aucune requête envoyée.");return wallet}
 async function signedGet(market,endpoint,creds,params={}){
 if(!["spot","futures"].includes(market))throw Error("Marché invalide");
-if(!/^[a-zA-Z0-9/]+$/.test(endpoint)||endpoint.includes("/"))throw Error("Endpoint invalide");
+if(!/^[a-zA-Z0-9]+$/.test(endpoint)&&!(market==="futures"&&endpoint==="positionSide/dual"))throw Error("Endpoint invalide");
 const wallet=verifyAgent(creds);
 const entries=[["user",creds.userAddress],["signer",creds.agentAddress],["nonce",nextNonce()],...Object.entries(params)];
 const query=new URLSearchParams(entries).toString();

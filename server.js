@@ -147,7 +147,7 @@ async function futuresPreflight(req,res) {
   }
   const credentials=readCredentials();
   if (!credentials) return json(res,400,{error:"Aucune API Wallet enregistrée."});
-  const [balances,positions,orders,quote,markQuote,marginMode,exchangeInfo,account]=await Promise.all([
+  const [balances,positions,orders,quote,markQuote,marginMode,exchangeInfo,positionMode]=await Promise.all([
     signedGet("futures","balance",credentials),
     signedGet("futures","positionRisk",credentials),
     signedGet("futures","openOrders",credentials),
@@ -155,7 +155,7 @@ async function futuresPreflight(req,res) {
     upstream("futures","premiumIndex","?symbol=HYPEUSDT"),
     signedGet("futures","multiAssetsMargin",credentials),
     upstream("futures","exchangeInfo"),
-    signedGet("futures","account",credentials),
+    signedGet("futures","positionSide/dual",credentials),
   ]);
   if (![balances,positions,orders].every(Array.isArray)) throw Error("Réponse du compte Aster incomplète.");
   const price=Number(quote.json?.price);
@@ -163,7 +163,7 @@ async function futuresPreflight(req,res) {
   const [btc,usdt]=["BTC","USDT"].map(asset=>Number(balances.find(row=>row.asset===asset)?.availableBalance ?? 0));
   const blockers=[
     ...btcMarginBlockers(marginMode,exchangeInfo.json),
-    ...futuresWalletBlockers({balances,positions,orders,positionMode:account,btcPrice:price,symbol}),
+    ...futuresWalletBlockers({balances,positions,orders,positionMode,btcPrice:price,symbol}),
   ];
   if (!(btc*price+1e-9>=btcCollateral)) blockers.push("BTC disponible dans le portefeuille Futures insuffisant à la valeur de marché.");
   if (!(usdt>=reserve)) blockers.push("USDT disponibles dans le portefeuille Futures insuffisants pour la réserve.");
