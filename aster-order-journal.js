@@ -4,11 +4,12 @@ const fs=require("node:fs/promises");
 const path=require("node:path");
 
 function createOrderJournal(directory,client) {
-  async function submitEntry({symbol,clientOrderId,quantity,price}) {
+  async function submit({symbol,clientOrderId,quantity,price},side) {
     if (!/^[A-Z0-9]{2,20}USDT$/.test(symbol) || !/^grid-[A-Za-z0-9_-]{1,31}$/.test(clientOrderId)) {
       throw new Error("Paire ou identifiant d’ordre GRID invalide.");
     }
     const intent={symbol,clientOrderId,quantity,price};
+    if (side==="SELL") intent.side=side;
     const filename=path.join(directory,symbol+"-"+clientOrderId+".json");
     await fs.mkdir(directory,{recursive:true,mode:0o700});
     let handle;
@@ -17,7 +18,7 @@ function createOrderJournal(directory,client) {
     } catch (error) {
       if (error.code!=="EEXIST") throw error;
       const saved=JSON.parse(await fs.readFile(filename,"utf8"));
-      if (Object.keys(intent).some(key=>saved[key]!==intent[key])) {
+      if (saved.side!==intent.side || Object.keys(intent).some(key=>saved[key]!==intent[key])) {
         throw new Error("Cet identifiant GRID correspond déjà à d’autres paramètres.");
       }
       return client.readOrder(symbol,clientOrderId);
@@ -35,10 +36,10 @@ function createOrderJournal(directory,client) {
       await journalDirectory.close();
     }
     // A recorded intent with an unknown outcome is looked up, never submitted again.
-    return client.placeEntry(intent);
+    return side==="SELL" ? client.placeExit(intent) : client.placeEntry(intent);
   }
 
-  return {submitEntry};
+  return {submitEntry:order=>submit(order,"BUY"),submitExit:order=>submit(order,"SELL")};
 }
 
 module.exports={createOrderJournal};

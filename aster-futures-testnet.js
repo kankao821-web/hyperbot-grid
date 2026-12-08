@@ -37,8 +37,7 @@ function createTestnetOrderClient(credentials, request=fetch) {
     }
   }
 
-  return {
-    placeEntry({symbol,clientOrderId,quantity,price}) {
+  function placeLimit({symbol,clientOrderId,quantity,price},side) {
       identify(symbol,clientOrderId);
       for (const value of [quantity,price]) {
         if (typeof value!=="string" || !/^\d+(?:\.\d+)?$/.test(value) || !Number.isFinite(Number(value)) || Number(value)<=0) {
@@ -46,10 +45,15 @@ function createTestnetOrderClient(credentials, request=fetch) {
         }
       }
       return send("POST",{
-        symbol,side:"BUY",type:"LIMIT",timeInForce:"GTC",quantity,price,
+        symbol,side,type:"LIMIT",timeInForce:"GTC",quantity,price,
         newClientOrderId:clientOrderId,
+        ...(side==="SELL"?{reduceOnly:"true"}:{}),
       });
-    },
+  }
+
+  return {
+    placeEntry:order=>placeLimit(order,"BUY"),
+    placeExit:order=>placeLimit(order,"SELL"),
     readOrder(symbol,clientOrderId) {
       identify(symbol,clientOrderId);
       return send("GET",{symbol,origClientOrderId:clientOrderId});
