@@ -3,7 +3,7 @@
 const {DOMAIN,TYPES,nextNonce,verifyAgent}=require("./aster-auth");
 
 
-function createFuturesOrderClient(credentials,{base,chainId},request=fetch) {
+function createFuturesOrderClient(credentials,{base,chainId,timeInForce="GTC"},request=fetch) {
   const domain={...DOMAIN,chainId};
   const ordersUrl=base+"/fapi/v3/order";
   const wallet=verifyAgent(credentials);
@@ -46,7 +46,7 @@ function createFuturesOrderClient(credentials,{base,chainId},request=fetch) {
         }
       }
       return send("POST",{
-        symbol,side,type:"LIMIT",timeInForce:"GTC",quantity,price,
+        symbol,side,type:"LIMIT",timeInForce,quantity,price,
         newClientOrderId:clientOrderId,
         ...(side==="SELL"?{reduceOnly:"true"}:{}),
       });
