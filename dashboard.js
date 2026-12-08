@@ -44,7 +44,7 @@ function renderPreview() {
   const hasBounds=config.lowerPrice!=null||config.upperPrice!=null;
   e("rangePct").disabled=hasBounds;
   e("fill-range").disabled=matches&&!candles.length;
-  e("fill-range").textContent=matches?"Remplir auto":"Remplir depuis le Spot";
+  e("fill-range").textContent=matches?"Remplir automatiquement":"Remplir depuis le Spot";
   e("restore-grid").hidden=!draftDirty||!lastGrid?.reference;
   e("preview-title").textContent="Aperçu · "+pairLabel(symbol);
   e("preview-budget").textContent=valid ? "Capital "+currency(config.capital)+" · "+currency(engine.budget({config}))+" par ordre" : "";
@@ -315,12 +315,53 @@ for (const key of configKeys) e(key).oninput=()=>{
   editDraft();
 };
 e("restore-grid").onclick=()=>{draftDirty=false;loadGridConfig(lastGrid);syncChartToGrid()};
+function historicalGridCandidates(history, currentPrice) {
+  const prices=history.map(candle=>candle.close);
+  const low=Math.min(currentPrice,...prices), high=Math.max(currentPrice,...prices);
+  const width=high-low;
+  if (!(width>0)) return [];
+  return [0.65,1,1.35].flatMap(scale=>[2,4,6,8,12,16,24,30].map(levels=>({
+    lowerPrice:Math.max(low*0.1,currentPrice-(currentPrice-low)*scale-width*0.05),
+    upperPrice:currentPrice+(high-currentPrice)*scale+width*0.05,
+    levels,
+  })));
+}
+
+function selectHistoricalGrid(history, currentPrice, evaluate) {
+  if (history.length<40) return null;
+  const split=Math.floor(history.length*0.7);
+  const training=history.slice(0,split), validation=history.slice(split);
+  const candidates=historicalGridCandidates(training,currentPrice).map(config=>({config,score:evaluate(config,training)}))
+    .filter(candidate=>Number.isFinite(candidate.score))
+    .sort((a,b)=>b.score-a.score);
+  const best=candidates[0];
+  if (!best) return null;
+  const validationScore=evaluate(best.config,validation);
+  return Number.isFinite(validationScore) ? {...best,validationScore} : null;
+}
+
+function optimizationSummary(best, capital) {
+  return "Optimisation "+fmt(best.score/capital*100)+" % · Validation "+fmt(best.validationScore/capital*100)+" % après frais.";
+}
+
 function fillRecentRange() {
-  const recent=currentCandles.slice(-31,-1);
-  if (!recent.length) return;
-  e("lowerPrice").value=Math.min(...recent.map(c=>c.low));
-  e("upperPrice").value=Math.max(...recent.map(c=>c.high));
+  const history=currentCandles.slice(0,-1).filter(candle=>candle.close>0);
+  const config=draftConfig(), symbol=e("gridSymbol").value;
+  const engine=window.PaperGrid;
+  const output=e("spot-optimization");
+  const best=selectHistoricalGrid(history,history.at(Math.floor(history.length*0.7)-1)?.close,(candidate,period)=>{
+    const settings={...config,...candidate};
+    const result=engine.replay(symbol,settings,period);
+    return result?.orders>=3 ? result.pnl : -Infinity;
+  });
+  const price=history.at(-1)?.close;
+  if (!best || price<best.config.lowerPrice || price>best.config.upperPrice) {
+    output.textContent="Aucune proposition validée. Essaie une autre unité graphique ou vérifie le capital et les frais.";
+    return;
+  }
+  for(const [key,value] of Object.entries(best.config)) e(key).value=String(value);
   editDraft();
+  output.textContent=optimizationSummary(best,config.capital);
 }
 e("fill-range").onclick=()=>{
   const spotKey="spot:"+e("gridSymbol").value+":"+e("interval").value;
@@ -346,19 +387,21 @@ async function comparePerpetualRisk(event) {
   const [capital,leverage,reserve,tranche,collateralPct,maintenancePct]=[
     "capital","leverage","reserve","tranche","collateral","maintenance",
   ].map(name=>e("perp-"+name).valueAsNumber);
-  const fees=draftConfig().feeBps/10000;
+  const fees=e("perp-fees").valueAsNumber/10000;
+  const optimize=event.submitter?.id==="optimize-perpetual";
   if (!(fees>=0 && fees<=0.01)) {
     output.textContent="Vérifie les frais de trading dans les options avancées.";
     return;
   }
   const levels=e("perp-levels").valueAsNumber;
   const low=e("perp-low").valueAsNumber, high=e("perp-high").valueAsNumber;
-  if ((!Number.isNaN(low)||!Number.isNaN(high)) && !(low>0&&high>low)) {
+  if (!optimize && (!Number.isNaN(low)||!Number.isNaN(high)) && !(low>0&&high>low)) {
     output.textContent="Saisis deux bornes positives, avec un prix haut supérieur au prix bas.";
     return;
   }
   const button=e("run-perpetual-backtest");
-  button.disabled=true;
+  const autoButton=e("optimize-perpetual");
+  button.disabled=autoButton.disabled=true;
   output.textContent="Chargement des historiques Futures et BTC Spot…";
   try {
     const [contract,btc]=await Promise.all([
@@ -370,18 +413,18 @@ async function comparePerpetualRisk(event) {
     const history=contract.candles.slice(0,-1).map(({time,close})=>({time,close,btc:btcByTime.get(time)}))
       .filter(({close,btc})=>close>0&&btc>0);
     if (history.length<2) throw Error("Historique synchronisé insuffisant. Essaie une autre unité graphique.");
-    const first=history[0];
     const collateral=collateralPct/100;
-    const floor=Number.isNaN(low)?first.close*0.97:low;
-    const ceiling=Number.isNaN(high)?first.close*1.03:high;
-    const spacing=(ceiling-floor)/levels;
-    const entries=Array.from({length:levels},(_,index)=>floor+index*spacing);
-    const orderNotional=capital*collateral*leverage/levels;
-    function evaluate(limit) {
+    const floor=Number.isNaN(low)?history[0].close*0.97:low;
+    const ceiling=Number.isNaN(high)?history[0].close*1.03:high;
+    function evaluate(limit, period=history, settings={lowerPrice:floor,upperPrice:ceiling,levels}) {
+      const first=period[0];
+      const spacing=(settings.upperPrice-settings.lowerPrice)/settings.levels;
+      const entries=Array.from({length:settings.levels},(_,index)=>settings.lowerPrice+index*spacing);
+      const orderNotional=capital*collateral*leverage/settings.levels;
       let used=0, minimum=Infinity, realized=0, cycles=0, paid=0;
       const lots=new Map();
-      for (let index=1;index<history.length;index++) {
-        const point=history[index], previous=history[index-1].close;
+      for (let index=1;index<period.length;index++) {
+        const point=period[index], previous=period[index-1].close;
         let exposure=0, unrealized=0;
         for (const [level,lot] of lots) {
           if (previous<entries[level]+spacing && point.close>=entries[level]+spacing) {
@@ -415,9 +458,25 @@ async function comparePerpetualRisk(event) {
           }
         }
       }
-      const last=history.at(-1).close;
+      const last=period.at(-1).close;
       const openPnl=[...lots.values()].reduce((sum,lot)=>sum+lot.quantity*(last-lot.price),0);
       return {used,minimum,breach:null,cycles,net:realized+openPnl-paid};
+    }
+    if (optimize) {
+      const best=selectHistoricalGrid(history,history.at(Math.floor(history.length*0.7)-1)?.close,(candidate,period)=>{
+        const result=evaluate(reserve,period,candidate);
+        return result.breach===null && result.cycles>0 ? result.net : -Infinity;
+      });
+      const price=history.at(-1).close;
+      if (!best || price<best.config.lowerPrice || price>best.config.upperPrice) {
+        output.textContent="Aucune proposition validée dans cette simulation. Essaie une autre unité ou un levier plus bas.";
+        return;
+      }
+      e("perp-low").value=String(best.config.lowerPrice);
+      e("perp-high").value=String(best.config.upperPrice);
+      e("perp-levels").value=String(best.config.levels);
+      output.textContent=optimizationSummary(best,capital)+" Financement exclu. Rendement calculé sur le capital de départ.";
+      return;
     }
     function describe(result) {
       const status=result.breach===null ? "seuil non franchi" :
@@ -430,7 +489,7 @@ async function comparePerpetualRisk(event) {
   } catch(error) {
     output.textContent=error.message;
   } finally {
-    button.disabled=false;
+    button.disabled=autoButton.disabled=false;
   }
 }
 

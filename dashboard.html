@@ -62,10 +62,12 @@ table{border-collapse:collapse;width:100%;font-size:13px}th,td{padding:10px 8px;
 <div class="field"><label for="perp-reserve">Réserve totale (USDT)</label><input id="perp-reserve" type="number" min="0" step="0.01" value="0" required></div>
 </div>
 <details class="grid-advanced"><summary>Paramètres avancés de marge</summary><div class="fields">
+<div class="field"><label for="perp-fees">Frais par ordre (bps)</label><input id="perp-fees" type="number" min="0" max="100" step="0.1" value="10" required></div>
 <div class="field"><label for="perp-tranche">Renfort par tranche (USDT)</label><input id="perp-tranche" type="number" min="0.01" step="0.01" value="10" required></div>
 <div class="field"><label for="perp-collateral">Part du BTC reconnue en marge (%)</label><input id="perp-collateral" type="number" min="0.01" max="100" step="0.01" value="95" required></div>
 <div class="field"><label for="perp-maintenance">Marge de maintenance estimée (%)</label><input id="perp-maintenance" type="number" min="0.01" max="100" step="0.01" value="0.5" required></div>
 </div></details>
+<button type="submit" id="optimize-perpetual" class="secondary">Remplir automatiquement</button>
 <button type="submit" id="run-perpetual-backtest">Lancer le backtest Futures</button>
 </form>
 <p id="perpetual-risk-result" aria-live="polite"></p>
@@ -74,7 +76,7 @@ table{border-collapse:collapse;width:100%;font-size:13px}th,td{padding:10px 8px;
 <div class="kpis" style="margin-bottom:16px"><div><div class="small muted">USDT virtuels</div><div class="val" id="usdt">—</div></div><div><div class="small muted" id="base-asset-label">BTC virtuel</div><div class="val" id="btc">—</div></div><div><div class="small muted">Référence GRID</div><div class="val" id="reference">—</div></div><div><div class="small muted">Écart par niveau</div><div class="val" id="step">—</div></div></div>
 <div class="grid-settings">
 <div class="field"><label for="gridSymbol">Paire du robot GRID (spot simulé)</label><select id="gridSymbol"><option value="BTCUSDT">BTC/USDT</option></select></div>
-<div class="row between"><span class="small muted">Fourchette de prix</span><button class="secondary" id="fill-range" type="button" disabled>Remplir auto</button></div>
+<div class="row between"><span class="small muted">Fourchette de prix</span><button class="secondary" id="fill-range" type="button" disabled>Remplir automatiquement</button></div>
 <div class="fields">
 <div class="field"><label for="lowerPrice">Prix bas (USDT)</label><input id="lowerPrice" type="text" inputmode="decimal" autocomplete="off" placeholder="Facultatif"></div>
 <div class="field"><label for="upperPrice">Prix haut (USDT)</label><input id="upperPrice" type="text" inputmode="decimal" autocomplete="off" placeholder="Facultatif"></div>
@@ -82,6 +84,7 @@ table{border-collapse:collapse;width:100%;font-size:13px}th,td{padding:10px 8px;
 <div class="field"><label for="levels">Nombre de grilles (2 à 30)</label><input id="levels" type="number" min="2" max="30" value="4"></div>
 <div class="field"><label for="capital">Capital simulé (USDT)</label><input id="capital" type="number" min="20" max="10000" step="1" value="100"></div>
 <div class="grid-estimate" aria-live="polite">
+  <div id="spot-optimization" class="small" aria-live="polite"></div>
   <strong id="preview-title">Aperçu des réglages</strong>
   <div class="small" id="preview-budget"></div>
   <details>
