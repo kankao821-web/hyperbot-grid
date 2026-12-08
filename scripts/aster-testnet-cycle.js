@@ -24,7 +24,7 @@ async function main() {
   const advance=createTestnetGridCycle(path.resolve(journalDirectory),credentials);
   if (Array.isArray(draft.levels)) {
     const results=await advanceTestnetGrid({directory:path.resolve(journalDirectory),
-      scope:credentials.userAddress,levels:draft.levels,budget:draft.budget},advance);
+      scope:credentials.userAddress,levels:draft.levels,budget:draft.budget,rearm:draft.rearm},advance);
     console.log(JSON.stringify(results));
     return;
   }
