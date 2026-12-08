@@ -578,11 +578,13 @@ function renderBotSummary(scenario,scenarios) {
 function updateBotRows(scenario,time,markPrice) {
   if (!Array.isArray(scenario.launches)) return;
   const bots=[scenario.timeline[0].time,...scenario.launches].filter(opened=>opened<=time)
-    .map((opened,index)=>({number:index+1,opened,buys:0,sells:0,quantity:0,cashFlow:0,realized:0}));
+    .map((opened,index)=>({number:index+1,opened,buys:0,sells:0,quantity:0,cashFlow:0,realized:0,topUps:0}));
   for (const trade of scenario.operations) {
     if (trade.time>time) break;
     const bot=bots[trade.grid-1];
-    if (!bot || !["BUY","SELL"].includes(trade.side)) continue;
+    if (!bot) continue;
+    if (trade.side==="TOPUP") bot.topUps+=trade.amount;
+    if (!["BUY","SELL"].includes(trade.side)) continue;
     const buy=trade.side==="BUY";
     if (buy) bot.buys++;
     else {
@@ -600,7 +602,7 @@ function updateBotRows(scenario,time,markPrice) {
       bot.buys===0?"En attente":bot.quantity>1e-10?"Position ouverte":"En grille";
     for (const value of [
       "Bot "+bot.number+(bot.number>1?" · BTC réinvesti":""),reportDate(bot.opened),
-      currency(bot.number===1?scenario.initialBudget:scenario.extraBudget),bot.buys,bot.sells,
+      currency(bot.number===1?scenario.initialBudget:scenario.extraBudget),currency(bot.topUps),bot.buys,bot.sells,
       fmt(Math.max(0,bot.quantity),6),currency(bot.realized),
       currency(bot.cashFlow+bot.quantity*markPrice-bot.realized),
       currency(bot.cashFlow+bot.quantity*markPrice),status,
