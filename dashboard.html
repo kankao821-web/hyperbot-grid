@@ -41,6 +41,7 @@ table{border-collapse:collapse;width:100%;font-size:13px}th,td{padding:10px 8px;
 #backtest-comparison{display:grid;gap:7px;margin:12px 0}
 .result-bar{display:grid;grid-template-columns:6.5rem minmax(0,1fr) auto;gap:8px;align-items:center;font-size:.85rem}
 .result-bar meter{width:100%;height:14px;accent-color:#45dbb1}
+main:has(#mode-backtest[aria-pressed="true"]) #live-grid-draft{display:none}
 </style></head>
 <body>
 <header><div class="brand">⬡ HYPER<b>BOT</b> <span class="muted small">ASTER CLOUD</span></div>
@@ -99,6 +100,57 @@ table{border-collapse:collapse;width:100%;font-size:13px}th,td{padding:10px 8px;
 <div class="field"><label for="period-end">Au (UTC)</label><input id="period-end" type="date"></div>
 </div>
 </div>
+<section id="live-grid-draft" class="card">
+<h2>Trading réel · Réglages manuels</h2>
+<p class="small muted">Le moteur Futures réel est indisponible. Tu peux enregistrer tes réglages dans ce navigateur.</p>
+<form id="live-grid-draft-form">
+<div class="fields">
+<div class="field"><label for="live-draft-symbol">Paire perpétuelle · LONG</label><input id="live-draft-symbol" name="symbol" value="HYPEUSDT" pattern="[A-Z0-9]{2,20}USDT" required></div>
+<div class="field"><label for="live-draft-leverage">Levier (×)</label><input id="live-draft-leverage" name="leverage" type="number" min="1" step="1" value="1" required></div>
+<div class="field"><label for="live-draft-low">Borne basse (USDT)</label><input id="live-draft-low" name="lowerPrice" type="number" min="0" step="any" required></div>
+<div class="field"><label for="live-draft-high">Borne haute (USDT)</label><input id="live-draft-high" name="upperPrice" type="number" min="0" step="any" required></div>
+<div class="field"><label for="live-draft-levels">Nombre de grilles</label><input id="live-draft-levels" name="levels" type="number" min="2" max="500" step="1" required></div>
+<div class="field"><label for="live-draft-btc">Valeur du BTC engagé (USDT)</label><input id="live-draft-btc" name="btcCollateral" type="number" min="0.01" max="20" step="0.01" required></div>
+<div class="field"><label for="live-draft-reserve">Réserve de secours (USDT)</label><input id="live-draft-reserve" name="reserve" type="number" min="0" max="20" step="0.01" value="0" required></div>
+</div>
+<p class="small muted">Budget total maximal de 20 USDT, réserve comprise.</p>
+<button type="submit">Enregistrer les réglages</button>
+<p id="live-draft-result" role="status"></p>
+</form>
+</section>
+<script>
+(() => {
+  const form=document.getElementById("live-grid-draft-form");
+  const result=document.getElementById("live-draft-result");
+  const storageKey="hyperbot-aster-live-draft";
+  try {
+    const saved=JSON.parse(localStorage.getItem(storageKey) || "{}");
+    for (const field of form.querySelectorAll("input[name]")) {
+      if (Object.hasOwn(saved,field.name)) field.value=saved[field.name];
+    }
+  } catch {}
+  form.addEventListener("submit",event=>{
+    event.preventDefault();
+    const settings=Object.fromEntries(new FormData(form));
+    const lower=Number(settings.lowerPrice), upper=Number(settings.upperPrice);
+    if (!(lower>0 && upper>lower)) {
+      result.textContent="Saisis une borne basse positive et une borne haute supérieure.";
+      return;
+    }
+    const totalCents=Math.round(Number(settings.btcCollateral)*100)+Math.round(Number(settings.reserve)*100);
+    if (totalCents>2000) {
+      result.textContent="Réduis le capital ou la réserve pour respecter le plafond de 20 USDT.";
+      return;
+    }
+    try {
+      localStorage.setItem(storageKey,JSON.stringify(settings));
+      result.textContent="Brouillon enregistré dans ce navigateur.";
+    } catch {
+      result.textContent="Le navigateur a refusé l’enregistrement du brouillon.";
+    }
+  });
+})();
+</script>
 <div class="card" id="perpetual-backtest">
 <h2>Robot GRID · Futures perpétuels</h2>
 <p class="small muted">Grille longue · BTC en collatéral simulé</p>
