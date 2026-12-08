@@ -108,7 +108,19 @@ function btcMarginBlockers(mode,exchangeInfo) {
   return blockers;
 }
 
-function futuresWalletBlockers({balances,positions,orders,positionMode,btcPrice,symbol}) {
+async function futuresAssetPrices(balances,btcPrice) {
+  const values={USDT:1,BTC:btcPrice};
+  const assets=[...new Set(balances.filter(row=>Number(row.balance)>0 &&
+    /^[A-Z0-9]{2,18}$/.test(row.asset) && !Object.hasOwn(values,row.asset)).map(row=>row.asset))];
+  const quotes=await Promise.allSettled(assets.map(asset=>upstream("spot","ticker/price","?symbol="+encodeURIComponent(asset+"USDT"))));
+  quotes.forEach((result,index)=>{
+    const price=Number(result.value?.json?.price);
+    if (result.status==="fulfilled" && price>0 && Number.isFinite(price)) values[assets[index]]=price;
+  });
+  return values;
+}
+
+function futuresWalletBlockers({balances,positions,orders,positionMode,assetPrices,symbol}) {
   const blockers=[];
   if (positionMode?.dualSidePosition!==false) blockers.push("Le mode Futures à sens unique n’est pas confirmé.");
   const target=positions.filter(row=>row.symbol===symbol && row.positionSide==="BOTH");
@@ -126,8 +138,8 @@ function futuresWalletBlockers({balances,positions,orders,positionMode,btcPrice,
       continue;
     }
     if (!balance) continue;
-    if (row.asset==="USDT") gross+=balance;
-    else if (row.asset==="BTC") gross+=balance*btcPrice;
+    const assetPrice=Object.hasOwn(assetPrices,row.asset)?assetPrices[row.asset]:undefined;
+    if (assetPrice>0) gross+=balance*assetPrice;
     else unvalued=true;
   }
   if (unvalued) blockers.push("Le portefeuille comporte un solde non valorisé ou débiteur. Le plafond de 20 USDT ne peut pas être contrôlé.");
@@ -179,7 +191,7 @@ async function futuresPreflight(req,res,pilot=false) {
   const [btc,usdt]=["BTC","USDT"].map(asset=>Number(balances.find(row=>row.asset===asset)?.availableBalance ?? 0));
   const blockers=[
     ...btcMarginBlockers(marginMode,exchangeInfo.json),
-    ...futuresWalletBlockers({balances,positions,orders,positionMode,btcPrice:price,symbol}),
+    ...futuresWalletBlockers({balances,positions,orders,positionMode,assetPrices:await futuresAssetPrices(balances,price),symbol}),
   ];
   if (!(btc*price+1e-9>=btcCollateral)) blockers.push("BTC disponible dans le portefeuille Futures insuffisant à la valeur de marché.");
   if (!(usdt>=reserve)) blockers.push("USDT disponibles dans le portefeuille Futures insuffisants pour la réserve.");
@@ -291,7 +303,7 @@ async function reportDedicatedAccountStatus() {
         } else {
           const blockers=[
             ...btcMarginBlockers(mode,metadata.json),
-            ...futuresWalletBlockers({balances:balance,positions,orders,positionMode,btcPrice,symbol:"HYPEUSDT"}),
+            ...futuresWalletBlockers({balances:balance,positions,orders,positionMode,assetPrices:await futuresAssetPrices(balance,btcPrice),symbol:"HYPEUSDT"}),
           ];
           console.info("Aster pilot checks:",blockers.length?blockers.join(" | "):"contrôles en lecture seule réussis");
         }
