@@ -120,11 +120,11 @@ async function futuresAssetPrices(balances,btcPrice) {
   return values;
 }
 
-function futuresWalletBlockers({balances,positions,orders,positionMode,assetPrices,symbol}) {
+function futuresWalletBlockers({balances,positions,orders,positionMode,assetPrices,symbol,leverage}) {
   const blockers=[];
   if (positionMode?.dualSidePosition!==false) blockers.push("Le mode Futures à sens unique n’est pas confirmé.");
   const target=positions.filter(row=>row.symbol===symbol && row.positionSide==="BOTH");
-  if (target.length!==1 || Number(target[0].leverage)!==1) blockers.push("Le levier ×1 du contrat HYPE/USDT n’est pas confirmé.");
+  if (target.length!==1 || Number(target[0].leverage)!==leverage) blockers.push("Le levier ×"+leverage+" du contrat HYPE/USDT n’est pas confirmé.");
   if (positions.some(row=>!Number.isFinite(Number(row.positionAmt)) || Number(row.positionAmt)!==0)) {
     blockers.push("Le portefeuille Futures contient déjà une position ou un statut de position indéterminé.");
   }
@@ -161,21 +161,21 @@ async function futuresPreflight(req,res,pilot=false) {
   if (pilot && process.env.ASTER_ENABLE_SINGLE_PILOT!=="true") {
     return json(res,403,{error:"Le pilote réel est désactivé sur le serveur."});
   }
-  if (pilot && draft.confirm!=="HYPEUSDT LONG X1") {
+  if (pilot && draft.confirm!=="HYPEUSDT LONG X"+draft.leverage) {
     return json(res,400,{error:"Confirmation explicite de l’ordre pilote requise."});
   }
   const {symbol}=draft;
   const [leverage,lower,upper,levels,btcCollateral,reserve]=
     ["leverage","lowerPrice","upperPrice","levels","btcCollateral","reserve"].map(key=>Number(draft[key]));
   const total=btcCollateral+reserve;
-  if (symbol!=="HYPEUSDT" || leverage!==1 || !(lower>0 && upper>lower) ||
+  if (symbol!=="HYPEUSDT" || ![1,300].includes(leverage) || !(lower>0 && upper>lower) ||
       !Number.isInteger(levels) || levels<2 || levels>500 ||
       !(btcCollateral>0 && reserve>=0 && total<=20+1e-9)) {
-    return json(res,400,{error:"Réglages attendus : HYPE/USDT, LONG ×1, bornes valides, de 2 à 500 grilles et 20 USDT maximum réserve comprise."});
+    return json(res,400,{error:"Réglages attendus : HYPE/USDT, LONG ×1 ou ×300, bornes valides, de 2 à 500 grilles et 20 USDT maximum réserve comprise."});
   }
   const credentials=readCredentials();
   if (!credentials) return json(res,400,{error:"Aucune API Wallet enregistrée."});
-  const [balances,positions,orders,quote,markQuote,marginMode,exchangeInfo,positionMode]=await Promise.all([
+  const [balances,positions,orders,quote,markQuote,marginMode,exchangeInfo,positionMode,bracketResponse]=await Promise.all([
     signedGet("futures","balance",credentials),
     signedGet("futures","positionRisk",credentials),
     signedGet("futures","openOrders",credentials),
@@ -184,6 +184,7 @@ async function futuresPreflight(req,res,pilot=false) {
     signedGet("futures","multiAssetsMargin",credentials),
     upstream("futures","exchangeInfo"),
     signedGet("futures","positionSide/dual",credentials),
+    signedGet("futures","leverageBracket",credentials,{symbol}),
   ]);
   if (![balances,positions,orders].every(Array.isArray)) throw Error("Réponse du compte Aster incomplète.");
   const price=Number(quote.json?.price);
@@ -191,7 +192,7 @@ async function futuresPreflight(req,res,pilot=false) {
   const [btc,usdt]=["BTC","USDT"].map(asset=>Number(balances.find(row=>row.asset===asset)?.availableBalance ?? 0));
   const blockers=[
     ...btcMarginBlockers(marginMode,exchangeInfo.json),
-    ...futuresWalletBlockers({balances,positions,orders,positionMode,assetPrices:await futuresAssetPrices(balances,price),symbol}),
+    ...futuresWalletBlockers({balances,positions,orders,positionMode,assetPrices:await futuresAssetPrices(balances,price),symbol,leverage}),
   ];
   if (!(btc*price+1e-9>=btcCollateral)) blockers.push("BTC disponible dans le portefeuille Futures insuffisant à la valeur de marché.");
   if (!(usdt>=reserve)) blockers.push("USDT disponibles dans le portefeuille Futures insuffisants pour la réserve.");
@@ -200,9 +201,16 @@ async function futuresPreflight(req,res,pilot=false) {
   const plan=planFuturesEntries({lower,upper,levels,budget:btcCollateral,mark:Number(markQuote.json?.markPrice)},filters);
   if (!plan) blockers.push("Filtres de quantité ou cours de référence indisponibles.");
   else if (!plan.entries.length) blockers.push("Aucun niveau d’achat sous le cours de référence accessible avec ce budget nominal.");
+  const brackets=(Array.isArray(bracketResponse)?bracketResponse.find(row=>row.symbol===symbol):bracketResponse)?.brackets;
+  const plannedNotional=plan?.entries[0]?.notional;
+  if (plannedNotional>0 && (!Array.isArray(brackets) || !brackets.some(bracket=>
+      plannedNotional>=Number(bracket.notionalFloor) && plannedNotional<=Number(bracket.notionalCap) &&
+      leverage<=Number(bracket.initialLeverage)))) {
+    blockers.push("Aster ne confirme pas ce levier pour le nominal de l’ordre d’essai.");
+  }
   if (pilot) {
     const candidate=plan?.entries.find(entry=>entry.price===Number(draft.orderPrice) && entry.quantity===Number(draft.orderQuantity));
-    if (blockers.length || !candidate || !(candidate.notional<btcCollateral)) {
+    if (blockers.length || !candidate || candidate!==plan.entries[0] || !(candidate.notional<btcCollateral)) {
       return json(res,409,{error:"L’ordre confirmé ne passe pas les contrôles avec les données actuelles.",blockers});
     }
     const submit=createDedicatedPilot({
@@ -307,7 +315,7 @@ async function reportDedicatedAccountStatus() {
         } else {
           const blockers=[
             ...btcMarginBlockers(mode,metadata.json),
-            ...futuresWalletBlockers({balances:balance,positions,orders,positionMode,assetPrices:await futuresAssetPrices(balance,btcPrice),symbol:"HYPEUSDT"}),
+            ...futuresWalletBlockers({balances:balance,positions,orders,positionMode,assetPrices:await futuresAssetPrices(balance,btcPrice),symbol:"HYPEUSDT",leverage:300}),
           ];
           console.info("Aster pilot checks:",blockers.length?blockers.join(" | "):"contrôles en lecture seule réussis");
         }
