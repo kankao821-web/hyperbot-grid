@@ -346,7 +346,9 @@ function refreshBacktestPeriod() {
   applyChartMarkers();
   void refreshChart();
 }
-const reportDate=time=>new Date(time*1000).toLocaleString("fr-FR");
+const backtestTimeZone="Europe/Paris";
+const backtestDay=new Intl.DateTimeFormat("fr-FR",{timeZone:backtestTimeZone});
+const reportDate=time=>new Date(time*1000).toLocaleString("fr-FR",{timeZone:backtestTimeZone});
 function showBacktestReport(symbol,candles,scenarios) {
   reportData={symbol,candles,scenarios,identity:chartIdentity()};
   e("backtest-scenario").replaceChildren(...scenarios.map((scenario,index)=>new Option(scenario.name,String(index))));
@@ -464,7 +466,7 @@ function renderBacktestReport() {
     }
     const dateIndices=[...new Set([0,Math.floor((timeline.length-1)/2),timeline.length-1])];
     dateIndices.forEach((index,position)=>{
-      const date=new Date(timeline[index].time*1000).toLocaleDateString("fr-FR");
+      const date=backtestDay.format(timeline[index].time*1000);
       axisText(xAt(index),140,date,position===0?"start":position===dateIndices.length-1?"end":"middle");
     });
     shape("polyline",{points:values.map((v,i)=>xAt(i)+","+y(v)).join(" "),fill:"none",stroke:color,"stroke-width":2});
@@ -848,6 +850,7 @@ async function comparePerpetualRisk(event) {
       const grids=[{budget:capital*collateral,lots:new Map(),entries,start:0,reserve:limit}];
       let used=0, minimum=Infinity, realized=0, cycles=0, paid=0, btcAdded=0, reinvested=0, closedNet=0;
       const launches=[],operations=[];
+      let lastBotDay=backtestDay.format(first.time*1000);
       const timeline=[{time:first.time,topUps:0,equity:capital+limit,asset:capital/first.btc,assetValue:capital,cash:limit,retained:0,pending:0,spent:0}];
       for (let index=1;index<period.length;index++) {
         const point=period[index], previous=period[index-1].close;
@@ -906,12 +909,14 @@ async function comparePerpetualRisk(event) {
             equity-=spend*(1-(1-fees)*collateral);
           }
           const allocated=(grids.length-1)*extraBudget;
-          if (grids.length<maxGrids && btcAdded*point.btc*collateral>=allocated+extraBudget &&
+          const day=backtestDay.format(point.time*1000);
+          if (day!==lastBotDay && grids.length<maxGrids && btcAdded*point.btc*collateral>=allocated+extraBudget &&
               equity-exposure/leverage-maintenance>=extraBudget && excess>maintenance) {
             const shift=point.close-(settings.lowerPrice+settings.upperPrice)/2;
             if (entries[0]+shift>0) {
               grids.push({budget:extraBudget,lots:new Map(),entries:entries.map(price=>price+shift),start:index,reserve:0});
               launches.push(point.time);
+              lastBotDay=day;
               if(record) operations.push({time:point.time,side:"GRID",grid:grids.length});
             }
           }
@@ -971,7 +976,7 @@ async function comparePerpetualRisk(event) {
     })));
     const reinvestment=compound ? " Réinvestissement : "+describe(compound)+" · "+compound.btcAdded.toFixed(8)+
       " BTC achetés ("+currency(compound.reinvested)+") · "+(1+compound.launches.length)+" grilles simulées."+
-      compound.launches.map((time,index)=>" Grille "+(index+2)+" : "+new Date(time*1000).toLocaleDateString("fr-FR")+".").join("") : "";
+      compound.launches.map((time,index)=>" Grille "+(index+2)+" : "+backtestDay.format(time*1000)+".").join("") : "";
     output.textContent=pairLabel(symbol)+" · "+history.length+" clôtures "+(period?.interval||interval)+
       ". Sans renfort : "+describe(without)+". Avec renfort : "+describe(withReserve)+reinvestment+
       ". Frais de trading inclus. Financement et mouvements intra-bougie exclus.";
