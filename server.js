@@ -264,4 +264,22 @@ test("AES-256-GCM",()=>{const iv=crypto.randomBytes(12),cipher=crypto.createCiph
 test("Validation adresse Agent",()=>{if(!addressOK("0x"+"1".repeat(40))||addressOK("0x123")||!agentKeyOK("a".repeat(64)))throw Error("Validation incorrecte")});
 const ok=checks.every(x=>x.ok);console.log("SELFTEST",JSON.stringify({ok,checks}));return {ok,checks:checks.map(x=>({name:x.name,ok:x.ok}))}}
 const startupTest=selfTest();
+async function reportDedicatedAccountStatus() {
+  const dedicated=process.env.ASTER_DEDICATED_ACCOUNT;
+  if (!addressOK(dedicated)) return;
+  let status="unavailable";
+  try {
+    const credentials=readCredentials();
+    if (!credentials) status="missing";
+    else if (credentials.userAddress.toLowerCase()!==dedicated.toLowerCase()) status="mismatch";
+    else {
+      status="matched_read_failed";
+      const balance=await signedGet("futures","balance",credentials);
+      if (Array.isArray(balance)) status="matched_read_verified";
+    }
+  } catch {}
+  console.info("Aster dedicated account status:",status);
+}
+
+void reportDedicatedAccountStatus();
 void refreshCatalog();setInterval(refreshCatalog,1800000);server.listen(PORT,"0.0.0.0",()=>console.log("HyperBot Aster 24/7 (paper only) listening :"+PORT));void tick();setInterval(tick,15000);
