@@ -125,7 +125,7 @@ function currentGridLines() {
     const lower=e("perp-low").value===""?price*0.97:e("perp-low").valueAsNumber;
     const upper=e("perp-high").value===""?price*1.03:e("perp-high").valueAsNumber;
     const levels=e("perp-levels").valueAsNumber;
-    if (!(lower>0 && upper>lower && Number.isInteger(levels) && levels>=2 && levels<=30 && price>0)) return [];
+    if (!(lower>0 && upper>lower && Number.isInteger(levels) && levels>=2 && levels<=Number(e("perp-levels").max) && price>0)) return [];
     return Array.from({length:levels+1},(_,index)=>{
       const level=lower+(upper-lower)*index/levels;
       return {
@@ -395,7 +395,7 @@ function renderBacktestReport() {
   const buys=operations.filter(operation=>operation.side==="BUY").length;
   const sells=operations.filter(operation=>operation.side==="SELL").length;
   e("backtest-stats").textContent=[
-    "Résultat "+currency(pnl), "Frais "+currency(fees), buys+" achats", sells+" ventes",
+    "Résultat "+currency(pnl)+(first.equity>0?" ("+fmt(pnl/first.equity*100,2)+" %)":""), "Frais "+currency(fees), buys+" achats", sells+" ventes",
     ...(cycles==null?[]:[cycles+" cycles"]), "Baisse maximale "+fmt(drawdown*100)+" %",
     (breach?"Valeur au seuil de liquidation ":"Valeur finale ")+currency(last.equity),
     ...(used==null?[]:["Renforts "+currency(used)]),
@@ -423,7 +423,7 @@ function renderBacktestReport() {
   };
   const left=122,right=782,top=16,bottom=116;
   function plotX(index){return left+index*(right-left)/Math.max(1,timeline.length-1)}
-  function plot(title,values,color,unit="USDT") {
+  function plot(title,values,color,unit="USDT",secondary=null) {
     const figure=document.createElement("figure"), label=document.createElement("figcaption");
     const name=document.createElement("span"), reading=document.createElement("strong");
     name.textContent=title;
@@ -438,6 +438,8 @@ function renderBacktestReport() {
     const low=max===min?Math.max(0,min-halfRange):min;
     const high=max===min?Math.max(max+halfRange,low+halfRange):max;
     const y=value=>bottom-(value-low)*(bottom-top)/(high-low);
+    const plotRight=secondary?right-107:right;
+    const xAt=index=>left+(plotX(index)-left)*(plotRight-left)/(right-left);
     function shape(tag,attributes) {
       const node=document.createElementNS(svg.namespaceURI,tag);
       for(const [key,value] of Object.entries(attributes)) node.setAttribute(key,value);
@@ -448,32 +450,47 @@ function renderBacktestReport() {
       const node=shape("text",{x,y:ordinate,"text-anchor":anchor,fill:"#b8c5d6","font-size":15});
       node.textContent=text;
     }
+    const secondaryLow=secondary?Math.min(...secondary):0;
+    const secondaryHigh=secondary?Math.max(Math.max(...secondary),secondaryLow+0.01):1;
+    const secondaryY=value=>bottom-(value-secondaryLow)*(bottom-top)/(secondaryHigh-secondaryLow);
     for (const tick of [high,(low+high)/2,low]) {
       const ordinate=y(tick);
-      shape("line",{x1:left,x2:right,y1:ordinate,y2:ordinate,stroke:"#283443"});
+      shape("line",{x1:left,x2:plotRight,y1:ordinate,y2:ordinate,stroke:"#283443"});
       axisText(left-8,ordinate+4,fmt(tick,precision),"end");
+      if (secondary) {
+        const value=secondaryLow+(tick-low)/(high-low)*(secondaryHigh-secondaryLow);
+        axisText(plotRight+8,ordinate+4,fmt(value,2),"start");
+      }
     }
     const dateIndices=[...new Set([0,Math.floor((timeline.length-1)/2),timeline.length-1])];
     dateIndices.forEach((index,position)=>{
       const date=new Date(timeline[index].time*1000).toLocaleDateString("fr-FR");
-      axisText(plotX(index),140,date,position===0?"start":position===dateIndices.length-1?"end":"middle");
+      axisText(xAt(index),140,date,position===0?"start":position===dateIndices.length-1?"end":"middle");
     });
-    shape("polyline",{points:values.map((v,i)=>plotX(i)+","+y(v)).join(" "),fill:"none",stroke:color,"stroke-width":2});
+    shape("polyline",{points:values.map((v,i)=>xAt(i)+","+y(v)).join(" "),fill:"none",stroke:color,"stroke-width":2});
+    if (secondary) shape("polyline",{points:secondary.map((v,i)=>xAt(i)+","+secondaryY(v)).join(" "),
+      fill:"none",stroke:"#ce9bf2","stroke-width":2,"stroke-dasharray":"5 3"});
     const line=shape("line",{y1:top,y2:bottom,stroke:"#a5b4c7","stroke-dasharray":"4 4"});
     const dot=shape("circle",{r:4.5,fill:color,stroke:"#111720","stroke-width":1.5});
+    const secondDot=secondary?shape("circle",{r:4.5,fill:"#ce9bf2"}):null;
     cursors.push(index=>{
-      const x=plotX(index);
+      const x=xAt(index);
       line.setAttribute("x1",x);
       line.setAttribute("x2",x);
       dot.setAttribute("cx",x);
       dot.setAttribute("cy",y(values[index]));
       reading.textContent=reportDate(timeline[index].time)+" · "+fmt(values[index],precision)+" "+unit;
+      if (secondDot) {
+        secondDot.setAttribute("cx",x);
+        secondDot.setAttribute("cy",secondaryY(secondary[index]));
+        reading.textContent+=" · "+currency(secondary[index]);
+      }
     });
     function pointAt(event) {
       const rect=svg.getBoundingClientRect();
       if (!rect.width) return;
       const position=(event.clientX-rect.left)*800/rect.width;
-      const index=Math.round((position-left)*(timeline.length-1)/(right-left));
+      const index=Math.round((position-left)*(timeline.length-1)/(plotRight-left));
       setCursor(Math.min(timeline.length-1,Math.max(0,index)));
     }
     svg.addEventListener("pointermove",pointAt);
@@ -481,9 +498,14 @@ function renderBacktestReport() {
     figure.append(label,svg);
     plots.append(figure);
   }
-  if(used!=null) plot("Renforts cumulés (USDT)",timeline.map(point=>first.cash-point.cash),"#e8bf74");
-  plot(scenarios.length>1?"Quantité de BTC détenue":"Quantité de "+symbol.replace(/USDT$/,""),timeline.map(point=>point.asset),"#e8bf74",scenarios.length>1?"BTC":symbol.replace(/USDT$/,""));
-  if (last.assetValue!=null) plot("Valeur du BTC détenu (USDT)",timeline.map(point=>point.assetValue),"#ce9bf2");
+  if(used!=null) plot("Renforts cumulés (USDT)",timeline.map(point=>point.topUps??first.cash-point.cash),"#e8bf74");
+  if (last.assetValue!=null) {
+    plot("BTC détenu · quantité à gauche, valeur en USDT à droite (pointillés)",
+      timeline.map(point=>point.asset),"#e8bf74","BTC",timeline.map(point=>point.assetValue));
+  } else {
+    const asset=symbol.replace(/USDT$/,"");
+    plot("Quantité de "+asset,timeline.map(point=>point.asset),"#e8bf74",asset);
+  }
   plot("Réserve totale valorisée (USDT)",timeline.map(point=>point.equity),"#45dbb1");
   plot("Réserve de renfort disponible (USDT)",timeline.map(point=>point.cash),"#7e9efe");
   if (last.retained!=null) plot("Gains conservés en USDT",timeline.map(point=>point.retained),"#61bdcb");
@@ -778,8 +800,8 @@ async function comparePerpetualRisk(event) {
   const output=e("perpetual-risk-result");
   const initialMode=backtestMode;
   const key=chartIdentity(), interval=e("interval").value, symbol=e("symbol").value;
-  const [capital,leverage,reserve,tranche,collateralPct,maintenancePct]=[
-    "capital","leverage","reserve","tranche","collateral","maintenance",
+  const [capital,leverage,reserve,collateralPct,maintenancePct]=[
+    "capital","leverage","reserve","collateral","maintenance",
   ].map(name=>e("perp-"+name).valueAsNumber);
   const fees=e("perp-fees").valueAsNumber/10000;
   const optimize=!backtestMode || event.submitter?.id==="optimize-perpetual";
@@ -820,20 +842,23 @@ async function comparePerpetualRisk(event) {
       const first=period[0];
       const spacing=(settings.upperPrice-settings.lowerPrice)/settings.levels;
       const entries=Array.from({length:settings.levels},(_,index)=>settings.lowerPrice+index*spacing);
-      const grids=[{budget:capital*collateral,lots:new Map()}];
-      let used=0, minimum=Infinity, realized=0, cycles=0, paid=0, btcAdded=0, reinvested=0;
+      const grids=[{budget:capital*collateral,lots:new Map(),entries,start:0,reserve:limit}];
+      let used=0, minimum=Infinity, realized=0, cycles=0, paid=0, btcAdded=0, reinvested=0, closedNet=0;
       const launches=[],operations=[];
-      const timeline=[{time:first.time,equity:capital+limit,asset:capital/first.btc,assetValue:capital,cash:limit,retained:0,pending:0,spent:0}];
+      const timeline=[{time:first.time,topUps:0,equity:capital+limit,asset:capital/first.btc,assetValue:capital,cash:limit,retained:0,pending:0,spent:0}];
       for (let index=1;index<period.length;index++) {
         const point=period[index], previous=period[index-1].close;
         let exposure=0, unrealized=0;
         for (const grid of grids) {
           for (const [level,lot] of grid.lots) {
-            if (previous<entries[level]+spacing && point.close>=entries[level]+spacing) {
+            if (previous<grid.entries[level]+spacing && point.close>=grid.entries[level]+spacing) {
               realized+=lot.quantity*(point.close-lot.price);
               paid+=lot.quantity*point.close*fees;
               cycles++;
-              if(record) operations.push({time:point.time,side:"SELL",price:point.close,qty:lot.quantity,fee:lot.quantity*point.close*fees,realizedNet:lot.quantity*(point.close-lot.price-(point.close+lot.price)*fees),grid:grids.indexOf(grid)+1});
+              const cycleNet=lot.quantity*(point.close-lot.price-(point.close+lot.price)*fees);
+              closedNet+=cycleNet;
+              if (compound) grid.reserve+=Math.max(0,cycleNet)*(1-share);
+              if(record) operations.push({time:point.time,side:"SELL",price:point.close,qty:lot.quantity,fee:lot.quantity*point.close*fees,realizedNet:cycleNet,grid:grids.indexOf(grid)+1});
               grid.lots.delete(level);
             } else {
               exposure+=lot.quantity*point.close;
@@ -841,26 +866,33 @@ async function comparePerpetualRisk(event) {
             }
           }
         }
-        let equity=(capital/first.btc+btcAdded)*point.btc*collateral+realized+unrealized-paid+used-reinvested;
+        const reserveBalance=()=>grids.reduce((sum,grid)=>sum+grid.reserve,0);
+        let equity=(capital/first.btc+btcAdded)*point.btc*collateral+realized+unrealized-paid+limit-reinvested-reserveBalance();
         const maintenance=exposure*maintenancePct/100;
         const excess=equity-maintenance;
         minimum=Math.min(minimum,excess);
-        const netCash=()=>Math.max(0,realized-paid);
+        const netCash=()=>Math.max(0,closedNet);
         const snapshot=()=>({
-          time:point.time,asset:capital/first.btc+btcAdded,assetValue:(capital/first.btc+btcAdded)*point.btc,cash:limit-used,
+          time:point.time,topUps:used,asset:capital/first.btc+btcAdded,assetValue:(capital/first.btc+btcAdded)*point.btc,cash:reserveBalance(),
           equity:(capital/first.btc+btcAdded)*point.btc+realized+unrealized-paid-reinvested+limit,
-          retained:compound?Math.min(netCash()*(1-share),Math.max(0,netCash()-reinvested)):netCash(),
+          retained:compound?Math.max(0,reserveBalance()-limit+used):netCash(),
           pending:compound?Math.max(0,share*netCash()-reinvested):0,spent:reinvested,
         });
-        if (exposure>0 && excess<=0) {
+        if (exposure>0 && excess<=maintenance) {
+          let needed=2*maintenance-excess;
+          for (const [gridIndex,grid] of grids.entries()) {
+            if (!grid.lots.size || needed<=0 || grid.reserve<=0) continue;
+            const topUp=Math.min(needed,grid.reserve);
+            grid.reserve-=topUp;
+            needed-=topUp;
+            used+=topUp;
+            equity+=topUp;
+            if(record) operations.push({time:point.time,side:"TOPUP",amount:topUp,grid:gridIndex+1});
+          }
+        }
+        if (exposure>0 && equity<=maintenance) {
           if(record) timeline.push(snapshot());
           return {used,minimum,breach:point.time,cycles,net:realized+unrealized-paid,btcAdded,reinvested,launches,timeline,operations,fees:paid+reinvested*fees};
-        }
-        if (exposure>0 && excess<=maintenance && used<limit) {
-          const topUp=Math.min(tranche,limit-used);
-          used+=topUp;
-          if(record) operations.push({time:point.time,side:"TOPUP",amount:topUp});
-          equity+=topUp;
         }
         if (compound) {
           const spend=Math.floor(Math.min(share*netCash()-reinvested,equity-exposure/leverage-maintenance)*100)/100;
@@ -873,9 +905,12 @@ async function comparePerpetualRisk(event) {
           const allocated=(grids.length-1)*extraBudget;
           if (grids.length<maxGrids && btcAdded*point.btc*collateral>=allocated+extraBudget &&
               equity-exposure/leverage-maintenance>=extraBudget && excess>maintenance) {
-            grids.push({budget:extraBudget,lots:new Map()});
-            launches.push(point.time);
-            if(record) operations.push({time:point.time,side:"GRID",grid:grids.length});
+            const shift=point.close-(settings.lowerPrice+settings.upperPrice)/2;
+            if (entries[0]+shift>0) {
+              grids.push({budget:extraBudget,lots:new Map(),entries:entries.map(price=>price+shift),start:index,reserve:0});
+              launches.push(point.time);
+              if(record) operations.push({time:point.time,side:"GRID",grid:grids.length});
+            }
           }
         }
         if (exposure>0 && excess<=maintenance) {
@@ -885,8 +920,8 @@ async function comparePerpetualRisk(event) {
         for (const grid of grids) {
           const notional=grid.budget*leverage/settings.levels;
           const fee=notional*fees;
-          for (let level=0;level<entries.length;level++) {
-            if (!grid.lots.has(level) && previous>entries[level] && point.close<=entries[level] &&
+          for (let level=0;grid.start<index && level<grid.entries.length;level++) {
+            if (!grid.lots.has(level) && previous>grid.entries[level] && point.close<=grid.entries[level] &&
                 (exposure+notional)/leverage+fee<=equity) {
               grid.lots.set(level,{quantity:notional/point.close,price:point.close});
               if(record) operations.push({time:point.time,side:"BUY",price:point.close,qty:notional/point.close,fee,grid:grids.indexOf(grid)+1});
@@ -914,7 +949,7 @@ async function comparePerpetualRisk(event) {
       e("perp-low").value=String(settings.lowerPrice);
       e("perp-high").value=String(settings.upperPrice);
       e("perp-levels").value=String(settings.levels);
-      drawGridLines();
+      updatePerpetualGridPreview();
       output.textContent=validated?optimizationSummary(best,capital)+" Financement exclu.":
         "Fourchette indicative ±3 %. Aucune grille validée après frais sur cet historique.";
       return;
@@ -954,7 +989,20 @@ e("reinvest-share").oninput=updateReinvestSplit;
 e("reinvest-min").oninput=updateReinvestSplit;
 updateReinvestSplit();
 e("perpetual-risk-form").onsubmit=comparePerpetualRisk;
-for (const id of ["perp-low","perp-high","perp-levels"]) e(id).oninput=drawGridLines;
+function updatePerpetualGridPreview() {
+  drawGridLines();
+  const low=e("perp-low").valueAsNumber, high=e("perp-high").valueAsNumber;
+  const levels=e("perp-levels").valueAsNumber;
+  const fee=e("perp-fees").valueAsNumber/10000;
+  const output=e("perp-grid-yield");
+  output.textContent="";
+  if (!(low>0 && high>low && e("perp-levels").validity.valid && e("perp-fees").validity.valid)) return;
+  const step=(high-low)/levels;
+  const net=entry=>100*(step/entry-fee*(2+step/entry));
+  output.textContent="Gain net par cycle sur le montant de l’ordre : "+
+    fmt(net(high-step),4)+" % à "+fmt(net(low),4)+" % · frais aller-retour inclus.";
+}
+for (const id of ["perp-low","perp-high","perp-levels","perp-fees"]) e(id).oninput=updatePerpetualGridPreview;
 e("backtest-window").onchange=renderPreview;
 updateGridPanel();
 void refreshState();

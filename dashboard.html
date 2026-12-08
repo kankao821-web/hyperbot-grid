@@ -106,28 +106,28 @@ table{border-collapse:collapse;width:100%;font-size:13px}th,td{padding:10px 8px;
 <div class="fields">
 <div class="field"><label for="perp-low">Prix bas (USDT)</label><input id="perp-low" type="number" min="0" step="any" placeholder="Auto"></div>
 <div class="field"><label for="perp-high">Prix haut (USDT)</label><input id="perp-high" type="number" min="0" step="any" placeholder="Auto"></div>
-<div class="field"><label for="perp-levels">Nombre de grilles</label><input id="perp-levels" type="number" min="2" max="30" value="8" required></div>
+<div class="field"><label for="perp-levels">Nombre de grilles</label><input id="perp-levels" type="number" min="2" max="500" value="8" required></div>
 <div class="field"><label for="perp-capital">Valeur initiale du BTC (USDT)</label><input id="perp-capital" type="number" min="0.01" step="0.01" value="100" required></div>
 <div class="field"><label for="perp-leverage">Levier effectif initial</label><input id="perp-leverage" type="number" min="1" max="50" value="50" required></div>
 <div class="field"><label for="perp-reserve">Réserve totale (USDT)</label><input id="perp-reserve" type="number" min="0" step="0.01" value="0" required></div>
 </div>
 <details class="grid-advanced"><summary>Paramètres avancés de marge</summary><div class="fields">
 <div class="field"><label for="perp-fees">Frais par ordre (bps)</label><input id="perp-fees" type="number" min="0" max="100" step="0.1" value="10" required></div>
-<div class="field"><label for="perp-tranche">Renfort par tranche (USDT)</label><input id="perp-tranche" type="number" min="0.01" step="0.01" value="10" required></div>
 <div class="field"><label for="perp-collateral">Part du BTC reconnue en marge (%)</label><input id="perp-collateral" type="number" min="0.01" max="100" step="0.01" value="95" required></div>
 <div class="field"><label for="perp-maintenance">Marge de maintenance estimée (%)</label><input id="perp-maintenance" type="number" min="0.01" max="100" step="0.01" value="0.5" required></div>
 </div></details>
 <details id="reinvest-panel" class="grid-advanced" hidden>
 <summary>Réinvestissement BTC et grilles supplémentaires</summary>
-<label><input id="reinvest-enabled" type="checkbox"> Simuler le réinvestissement</label>
+<label><input id="reinvest-enabled" type="checkbox" checked> Simuler le réinvestissement</label>
 <div class="fields">
 <div class="field"><label for="reinvest-share">Gains nets pour acheter du BTC (%)</label><input id="reinvest-share" type="number" min="0" max="100" value="50" required></div>
 <div class="field"><label for="reinvest-min">Achat BTC minimum (USDT)</label><input id="reinvest-min" type="number" min="0.01" step="0.01" value="5" required></div>
 <p id="reinvest-split" class="small muted" aria-live="polite"></p>
 <div class="field"><label for="reinvest-budget">Collatéral par grille supplémentaire (USDT)</label><input id="reinvest-budget" type="number" min="1" value="10" required></div>
-<div class="field"><label for="reinvest-max">Nombre total maximal de grilles</label><input id="reinvest-max" type="number" min="1" max="10" value="3" required></div>
+<div class="field"><label for="reinvest-max">Nombre total maximal de grilles</label><input id="reinvest-max" type="number" min="1" max="5" value="5" required></div>
 </div>
 </details>
+<output id="perp-grid-yield" class="small muted" aria-live="polite"></output>
 <button type="submit" id="optimize-perpetual" class="secondary">Remplir automatiquement</button>
 <button type="submit" id="run-perpetual-backtest" hidden>Lancer le backtest Futures</button>
 </form>
