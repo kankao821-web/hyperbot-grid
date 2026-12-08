@@ -115,6 +115,7 @@ main:has(#mode-backtest[aria-pressed="true"]) #live-grid-draft{display:none}
 </div>
 <p class="small muted">Budget total maximal de 20 USDT, réserve comprise.</p>
 <button type="submit">Enregistrer les réglages</button>
+<button type="submit" class="secondary" id="live-draft-check">Vérifier sur Aster</button>
 <p id="live-draft-result" role="status"></p>
 </form>
 </section>
@@ -129,7 +130,7 @@ main:has(#mode-backtest[aria-pressed="true"]) #live-grid-draft{display:none}
       if (Object.hasOwn(saved,field.name)) field.value=saved[field.name];
     }
   } catch {}
-  form.addEventListener("submit",event=>{
+  form.addEventListener("submit",async event=>{
     event.preventDefault();
     const settings=Object.fromEntries(new FormData(form));
     const lower=Number(settings.lowerPrice), upper=Number(settings.upperPrice);
@@ -140,6 +141,26 @@ main:has(#mode-backtest[aria-pressed="true"]) #live-grid-draft{display:none}
     const totalCents=Math.round(Number(settings.btcCollateral)*100)+Math.round(Number(settings.reserve)*100);
     if (totalCents>2000) {
       result.textContent="Réduis le capital ou la réserve pour respecter le plafond de 20 USDT.";
+      return;
+    }
+    if (event.submitter?.id==="live-draft-check") {
+      const button=event.submitter;
+      button.disabled=true;
+      result.textContent="Lecture du compte Aster…";
+      try {
+        const response=await fetch("/api/trading/futures-preflight",{
+          method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(settings),
+        });
+        const check=await response.json();
+        if (!response.ok) throw Error(check.error);
+        result.textContent="Compte "+check.account+" · "+
+          (check.blockers.length?check.blockers.join(" "):"Contrôles de solde et d’ordres réussis.")+
+          " · Exécution réelle indisponible.";
+      } catch (error) {
+        result.textContent=error.message;
+      } finally {
+        button.disabled=false;
+      }
       return;
     }
     try {
