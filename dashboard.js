@@ -329,6 +329,7 @@ function renderBacktestReport() {
     ...(cycles==null?[]:[cycles+" cycles"]), "Baisse maximale "+fmt(drawdown*100)+" %",
     (breach?"Valeur au seuil de liquidation ":"Valeur finale ")+currency(last.equity),
     ...(used==null?[]:["Renforts "+currency(used)]),
+    ...(last.spent==null?[]:["Achats BTC "+currency(last.spent),"Gains conservés "+currency(last.retained),"Budget BTC en attente "+currency(last.pending)]),
   ].join(" · ");
   const plots=e("backtest-plots");
   plots.replaceChildren();
@@ -342,7 +343,9 @@ function renderBacktestReport() {
     const trades=operations.filter(operation=>operation.time===point.time);
     e("backtest-reading").textContent=reportDate(point.time)+" · Clôture "+currency(candle.close)+
       " · Total "+currency(point.equity)+" · "+point.asset.toFixed(8)+" "+(scenarios.length>1?"BTC":symbol.replace(/USDT$/,""))+
-      " · Réserve disponible "+currency(point.cash)+" · "+trades.length+" événement(s)";
+      " · Réserve de renfort disponible "+currency(point.cash)+
+      (point.spent==null?"":" · BTC acheté pour "+currency(point.spent)+" · Gains gardés en USDT "+currency(point.retained)+" · Achat BTC en attente "+currency(point.pending))+
+      " · "+trades.length+" événement(s)";
   };
   function plotX(index){return 12+index*776/Math.max(1,timeline.length-1)}
   function plot(title,values,color,markTrades=false) {
@@ -383,7 +386,8 @@ function renderBacktestReport() {
   plot(scenarios.length>1?"Quantité de BTC détenue":"Quantité de "+symbol.replace(/USDT$/,""),timeline.map(point=>point.asset),"#e8bf74");
   if (last.assetValue!=null) plot("Valeur du BTC détenu (USDT)",timeline.map(point=>point.assetValue),"#ce9bf2");
   plot("Réserve totale valorisée (USDT)",timeline.map(point=>point.equity),"#45dbb1");
-  plot("Réserve USDT disponible",timeline.map(point=>point.cash),"#7e9efe");
+  plot("Réserve de renfort disponible (USDT)",timeline.map(point=>point.cash),"#7e9efe");
+  if (last.retained!=null) plot("Gains conservés en USDT",timeline.map(point=>point.retained),"#61bdcb");
   const rows=operations.map(operation=>{
     const row=document.createElement("tr"),cell=document.createElement("td"),jump=document.createElement("button");
     jump.type="button";
@@ -393,6 +397,7 @@ function renderBacktestReport() {
     row.append(cell);
     for(const value of [({BUY:"Achat",SELL:"Vente",BTC:"Achat BTC",TOPUP:"Renfort",GRID:"Nouvelle grille"})[operation.side],
       operation.price==null?"—":currency(operation.price),operation.qty==null?"—":fmt(operation.qty,8),
+      operation.amount!=null?currency(operation.amount):operation.price!=null&&operation.qty!=null?currency(operation.price*operation.qty):"—",
       operation.fee==null?"—":currency(operation.fee),operation.grid??"—"]) {
       const td=document.createElement("td");
       td.textContent=value;
@@ -623,6 +628,7 @@ async function comparePerpetualRisk(event) {
     const share=e("reinvest-share").valueAsNumber/100;
     const extraBudget=e("reinvest-budget").valueAsNumber;
     const maxGrids=e("reinvest-max").valueAsNumber;
+    const minimumPurchase=e("reinvest-min").valueAsNumber;
     function evaluate(limit, period=history, settings={lowerPrice:floor,upperPrice:ceiling,levels}, compound=false, record=false) {
       const first=period[0];
       const spacing=(settings.upperPrice-settings.lowerPrice)/settings.levels;
@@ -630,7 +636,7 @@ async function comparePerpetualRisk(event) {
       const grids=[{budget:capital*collateral,lots:new Map()}];
       let used=0, minimum=Infinity, realized=0, cycles=0, paid=0, btcAdded=0, reinvested=0;
       const launches=[],operations=[];
-      const timeline=[{time:first.time,equity:capital+limit,asset:capital/first.btc,assetValue:capital,cash:limit}];
+      const timeline=[{time:first.time,equity:capital+limit,asset:capital/first.btc,assetValue:capital,cash:limit,retained:0,pending:0,spent:0}];
       for (let index=1;index<period.length;index++) {
         const point=period[index], previous=period[index-1].close;
         let exposure=0, unrealized=0;
@@ -652,9 +658,12 @@ async function comparePerpetualRisk(event) {
         const maintenance=exposure*maintenancePct/100;
         const excess=equity-maintenance;
         minimum=Math.min(minimum,excess);
+        const netCash=()=>Math.max(0,realized-paid);
         const snapshot=()=>({
           time:point.time,asset:capital/first.btc+btcAdded,assetValue:(capital/first.btc+btcAdded)*point.btc,cash:limit-used,
           equity:(capital/first.btc+btcAdded)*point.btc+realized+unrealized-paid-reinvested+limit,
+          retained:compound?Math.min(netCash()*(1-share),Math.max(0,netCash()-reinvested)):netCash(),
+          pending:compound?Math.max(0,share*netCash()-reinvested):0,spent:reinvested,
         });
         if (exposure>0 && excess<=0) {
           if(record) timeline.push(snapshot());
@@ -663,14 +672,14 @@ async function comparePerpetualRisk(event) {
         if (exposure>0 && excess<=maintenance && used<limit) {
           const topUp=Math.min(tranche,limit-used);
           used+=topUp;
-          if(record) operations.push({time:point.time,side:"TOPUP",qty:topUp});
+          if(record) operations.push({time:point.time,side:"TOPUP",amount:topUp});
           equity+=topUp;
         }
         if (compound) {
-          const spend=Math.min(share*(realized-paid)-reinvested,equity-exposure/leverage-maintenance);
-          if (spend>0) {
+          const spend=Math.floor(Math.min(share*netCash()-reinvested,equity-exposure/leverage-maintenance)*100)/100;
+          if (spend>=minimumPurchase) {
             btcAdded+=spend*(1-fees)/point.btc;
-            if(record) operations.push({time:point.time,side:"BTC",price:point.btc,qty:spend*(1-fees)/point.btc,fee:spend*fees});
+            if(record) operations.push({time:point.time,side:"BTC",price:point.btc,qty:spend*(1-fees)/point.btc,amount:spend,fee:spend*fees});
             reinvested+=spend;
             equity-=spend*(1-(1-fees)*collateral);
           }
@@ -748,6 +757,15 @@ async function comparePerpetualRisk(event) {
   }
 }
 
+function updateReinvestSplit() {
+  const share=e("reinvest-share").valueAsNumber;
+  const min=e("reinvest-min").valueAsNumber;
+  e("reinvest-split").textContent=share>=0&&share<=100&&min>0 ?
+    fmt(share,0)+" % vers le BTC · "+fmt(100-share,0)+" % conservés en USDT · Achat à partir de "+currency(min) : "";
+}
+e("reinvest-share").oninput=updateReinvestSplit;
+e("reinvest-min").oninput=updateReinvestSplit;
+updateReinvestSplit();
 e("perpetual-risk-form").onsubmit=comparePerpetualRisk;
 for (const id of ["perp-low","perp-high","perp-levels"]) e(id).oninput=drawGridLines;
 e("backtest-window").onchange=renderPreview;

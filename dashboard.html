@@ -69,7 +69,7 @@ table{border-collapse:collapse;width:100%;font-size:13px}th,td{padding:10px 8px;
 <div class="field"><label for="backtest-cursor">Bougie à examiner</label><input id="backtest-cursor" type="range" min="0" value="0"></div>
 <p id="backtest-reading" aria-live="polite"></p>
 <h3>Opérations simulées</h3>
-<div class="scroll"><table><thead><tr><th>Date</th><th>Opération</th><th>Prix</th><th>Quantité</th><th>Frais</th><th>Grille</th></tr></thead><tbody id="backtest-operations"></tbody></table></div>
+<div class="scroll"><table><thead><tr><th>Date</th><th>Opération</th><th>Prix</th><th>Quantité</th><th>Montant USDT</th><th>Frais</th><th>Grille</th></tr></thead><tbody id="backtest-operations"></tbody></table></div>
 </div>
 <div class="card" id="trading-journal"><div class="row between"><h2>Journal des transactions · GRID virtuelle</h2><span class="pill" id="trade-count">0 opération</span></div><div class="scroll"><table><thead><tr><th>Date et heure</th><th>Type</th><th>Prix (USDT)</th><th><span id="trade-quantity">Quantité</span></th><th>Montant (USDT)</th><th>Frais</th></tr></thead><tbody id="trades"><tr><td colspan="6" class="muted">Aucune transaction virtuelle.</td></tr></tbody></table></div></div>
 </section>
@@ -108,7 +108,9 @@ table{border-collapse:collapse;width:100%;font-size:13px}th,td{padding:10px 8px;
 <summary>Réinvestissement BTC et grilles supplémentaires</summary>
 <label><input id="reinvest-enabled" type="checkbox"> Simuler le réinvestissement</label>
 <div class="fields">
-<div class="field"><label for="reinvest-share">Gains nets réinvestis (%)</label><input id="reinvest-share" type="number" min="0" max="100" value="50" required></div>
+<div class="field"><label for="reinvest-share">Gains nets pour acheter du BTC (%)</label><input id="reinvest-share" type="number" min="0" max="100" value="50" required></div>
+<div class="field"><label for="reinvest-min">Achat BTC minimum (USDT)</label><input id="reinvest-min" type="number" min="0.01" step="0.01" value="5" required></div>
+<p id="reinvest-split" class="small muted" aria-live="polite"></p>
 <div class="field"><label for="reinvest-budget">Collatéral par grille supplémentaire (USDT)</label><input id="reinvest-budget" type="number" min="1" value="10" required></div>
 <div class="field"><label for="reinvest-max">Nombre total maximal de grilles</label><input id="reinvest-max" type="number" min="1" max="10" value="3" required></div>
 </div>
