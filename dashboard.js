@@ -365,6 +365,8 @@ function renderBacktestReport() {
     if (peak>0) drawdown=Math.max(drawdown,(peak-point.equity)/peak);
   }
   const last=timeline.at(-1);
+  const selected=scenarios[Number(e("backtest-scenario").value)];
+  renderBotSummary(selected,scenarios);
   const first=timeline[0];
   const comparison=e("backtest-comparison");
   const scale=Math.max(1,first.equity,last.equity);
@@ -467,6 +469,40 @@ function renderBacktestReport() {
   filterOperations();
   cursor.oninput=()=>setCursor(Number(cursor.value));
   setCursor(timeline.length-1);
+}
+function renderBotSummary(scenario,scenarios) {
+  const {timeline,operations,launches,btcAdded}=scenario;
+  const isFutures=Array.isArray(launches);
+  for (const id of ["backtest-bot-kpis","backtest-compounding","backtest-bots-detail"]) e(id).hidden=!isFutures;
+  if (!isFutures) return;
+  const bots=[timeline[0].time,...launches].map((time,index)=>({number:index+1,time,buys:0,sells:0}));
+  for (const operation of operations) {
+    const bot=bots[operation.grid-1];
+    if (!bot) continue;
+    if (operation.side==="BUY") bot.buys++;
+    if (operation.side==="SELL") bot.sells++;
+  }
+  e("backtest-bots-launched").textContent=String(bots.length);
+  e("backtest-bots-executed").textContent=String(bots.filter(bot=>bot.buys+bot.sells>0).length);
+  e("backtest-bots-compounded").textContent=String(launches.length);
+  e("backtest-bots-table").replaceChildren(...bots.map(bot=>{
+    const row=document.createElement("tr");
+    for (const value of [bot.number,reportDate(bot.time),bot.buys,bot.sells]) {
+      const cell=document.createElement("td");
+      cell.textContent=String(value);
+      row.append(cell);
+    }
+    return row;
+  }));
+  const baseline=scenarios.find(item=>item.name==="Avec renfort");
+  const samePeriod=baseline && !baseline.breach && !scenario.breach &&
+    baseline.timeline.at(-1).time===timeline.at(-1).time;
+  const difference=samePeriod ? " · Écart face au scénario avec renfort seul : "+currency(scenario.pnl-baseline.pnl) :
+    " · Comparaison finale indisponible après franchissement du seuil de liquidation.";
+  e("backtest-compounding").textContent=!scenario.compoundEnabled ?
+    "Autocapitalisation inactive dans ce scénario." :
+    !btcAdded ? "Autocapitalisation activée · aucun achat BTC exécuté." :
+    btcAdded.toFixed(8)+" BTC rachetés · "+launches.length+" bot(s) financé(s) par les gains"+difference;
 }
 e("backtest-scenario").onchange=renderBacktestReport;
 
@@ -806,7 +842,7 @@ async function comparePerpetualRisk(event) {
     const compound=reinvest?evaluate(reserve,history,undefined,true,true):null;
     const scenarios=[[without,"Sans renfort"],[withReserve,"Avec renfort"],...(compound?[[compound,"Réinvestissement BTC"]]:[])];
     showBacktestReport(symbol,history,scenarios.map(([result,name])=>({
-      name,...result,pnl:result.timeline.at(-1).equity-result.timeline[0].equity,
+      name,...result,compoundEnabled:result===compound,pnl:result.timeline.at(-1).equity-result.timeline[0].equity,
     })));
     const reinvestment=compound ? " Réinvestissement : "+describe(compound)+" · "+compound.btcAdded.toFixed(8)+
       " BTC achetés ("+currency(compound.reinvested)+") · "+(1+compound.launches.length)+" grilles simulées."+

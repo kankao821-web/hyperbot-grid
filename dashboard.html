@@ -67,6 +67,15 @@ table{border-collapse:collapse;width:100%;font-size:13px}th,td{padding:10px 8px;
 <div class="card" id="backtest-report" hidden>
 <h2 id="backtest-report-title">Résultats du backtest</h2>
 <div class="field" id="backtest-scenario-field"><label for="backtest-scenario">Scénario</label><select id="backtest-scenario"></select></div>
+<div class="kpis" id="backtest-bot-kpis" hidden>
+<div><div class="small muted">Bots lancés</div><strong id="backtest-bots-launched"></strong></div>
+<div><div class="small muted">Bots avec exécutions</div><strong id="backtest-bots-executed"></strong></div>
+<div><div class="small muted">Grilles issues des gains</div><strong id="backtest-bots-compounded"></strong></div>
+</div>
+<p id="backtest-compounding" class="small" hidden></p>
+<details id="backtest-bots-detail" hidden><summary>Détail par bot</summary><div class="scroll"><table>
+<thead><tr><th>Bot</th><th>Ouverture</th><th>Achats</th><th>Ventes</th></tr></thead>
+<tbody id="backtest-bots-table"></tbody></table></div></details>
 <div id="backtest-comparison" aria-label="Capital avant et après"></div><p id="backtest-stats" class="small"></p>
 <div id="backtest-plots"></div>
 <div class="field"><label for="backtest-cursor">Bougie à examiner</label><input id="backtest-cursor" type="range" min="0" value="0"></div>
