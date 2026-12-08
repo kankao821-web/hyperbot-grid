@@ -117,6 +117,7 @@ main:has(#mode-backtest[aria-pressed="true"]) #live-grid-draft{display:none}
 <button type="submit">Enregistrer les réglages</button>
 <button type="submit" class="secondary" id="live-draft-check">Vérifier sur Aster</button>
 <p id="live-draft-result" role="status"></p>
+<ul id="live-draft-entries" class="small scroll" aria-label="Aperçu des achats"></ul>
 </form>
 </section>
 <script>
@@ -124,6 +125,9 @@ main:has(#mode-backtest[aria-pressed="true"]) #live-grid-draft{display:none}
   const form=document.getElementById("live-grid-draft-form");
   const result=document.getElementById("live-draft-result");
   const storageKey="hyperbot-aster-live-draft";
+  const entries=document.getElementById("live-draft-entries");
+  const number=new Intl.NumberFormat("fr-FR",{maximumFractionDigits:12});
+  form.addEventListener("input",()=>{entries.replaceChildren();result.textContent="";});
   try {
     const saved=JSON.parse(localStorage.getItem(storageKey) || "{}");
     for (const field of form.querySelectorAll("input[name]")) {
@@ -145,6 +149,7 @@ main:has(#mode-backtest[aria-pressed="true"]) #live-grid-draft{display:none}
     }
     if (event.submitter?.id==="live-draft-check") {
       const button=event.submitter;
+      entries.replaceChildren();
       button.disabled=true;
       result.textContent="Lecture du compte Aster…";
       try {
@@ -156,6 +161,15 @@ main:has(#mode-backtest[aria-pressed="true"]) #live-grid-draft{display:none}
         result.textContent="Compte "+check.account+" · "+
           (check.blockers.length?check.blockers.join(" "):"Contrôles de solde et d’ordres réussis.")+
           " · Exécution réelle indisponible.";
+        if (check.plan?.entries.length) {
+          result.textContent+=" · "+check.plan.entries.length+" achat(s) candidat(s), "+
+            number.format(check.plan.total)+" USDT au total, hors frais.";
+          for (const order of check.plan.entries) {
+            const row=document.createElement("li");
+            row.textContent=number.format(order.quantity)+" HYPE à "+number.format(order.price)+" USDT";
+            entries.append(row);
+          }
+        }
       } catch (error) {
         result.textContent=error.message;
       } finally {

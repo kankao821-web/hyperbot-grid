@@ -67,6 +67,34 @@ function groupHourlyCandles(rows,hours) {
   return grouped;
 }
 
+function planFuturesEntries({lower,upper,levels,budget,mark},filters) {
+  const priceFilter=filters.find(item=>item.filterType==="PRICE_FILTER");
+  const lot=filters.find(item=>item.filterType==="LOT_SIZE");
+  const minimum=filters.find(item=>item.filterType==="MIN_NOTIONAL");
+  const tick=Number(priceFilter?.tickSize), step=Number(lot?.stepSize);
+  const minQty=Number(lot?.minQty), maxQty=Number(lot?.maxQty);
+  const minNotional=Number(minimum?.notional ?? minimum?.minNotional ?? 0);
+  if (!(tick>0 && step>0 && minQty>0 && maxQty>=minQty && minNotional>=0 && mark>0)) return null;
+  const spacing=(upper-lower)/levels;
+  const entries=[];
+  const seen=new Set();
+  let total=0;
+  for (let level=levels-1;level>=0;level--) {
+    const price=Number((Math.floor((lower+level*spacing)/tick+1e-10)*tick).toPrecision(14));
+    if (price<lower || price>=mark || price<=0 || seen.has(price)) continue;
+    if (price<Number(priceFilter.minPrice) ||
+        (Number(priceFilter.maxPrice)>0 && price>Number(priceFilter.maxPrice))) continue;
+    seen.add(price);
+    const increments=Math.max(0,Math.ceil((minNotional/price-minQty)/step-1e-10));
+    const quantity=Number((minQty+increments*step).toPrecision(14));
+    const notional=price*quantity;
+    if (quantity>maxQty || total+notional>budget+1e-9) continue;
+    total+=notional;
+    entries.push({price,quantity,notional});
+  }
+  return {entries,total};
+}
+
 async function futuresPreflight(req,res) {
   const draft=await body(req);
   const {symbol}=draft;
@@ -80,11 +108,12 @@ async function futuresPreflight(req,res) {
   }
   const credentials=readCredentials();
   if (!credentials) return json(res,400,{error:"Aucune API Wallet enregistrée."});
-  const [balances,positions,orders,quote]=await Promise.all([
+  const [balances,positions,orders,quote,markQuote]=await Promise.all([
     signedGet("futures","balance",credentials),
     signedGet("futures","positionRisk",credentials,{symbol}),
     signedGet("futures","openOrders",credentials,{symbol}),
     upstream("spot","ticker/price","?symbol=BTCUSDT"),
+    upstream("futures","premiumIndex","?symbol=HYPEUSDT"),
   ]);
   if (![balances,positions,orders].every(Array.isArray)) throw Error("Réponse du compte Aster incomplète.");
   const price=Number(quote.json?.price);
@@ -95,7 +124,12 @@ async function futuresPreflight(req,res) {
   if (orders.length) blockers.push("Des ordres HYPE/USDT sont déjà ouverts.");
   if (!(btc*price+1e-9>=btcCollateral)) blockers.push("BTC disponible dans le portefeuille Futures insuffisant à la valeur de marché.");
   if (!(usdt>=reserve)) blockers.push("USDT disponibles dans le portefeuille Futures insuffisants pour la réserve.");
-  return json(res,200,{account:credentials.userAddress,blockers,executionEnabled:false});
+  if (!catalog.futures.some(pair=>pair.symbol===symbol)) await refreshCatalog();
+  const filters=catalog.futures.find(pair=>pair.symbol===symbol)?.filters ?? [];
+  const plan=planFuturesEntries({lower,upper,levels,budget:btcCollateral,mark:Number(markQuote.json?.markPrice)},filters);
+  if (!plan) blockers.push("Filtres de quantité ou cours de référence indisponibles.");
+  else if (!plan.entries.length) blockers.push("Aucun niveau d’achat sous le cours de référence accessible avec ce budget nominal.");
+  return json(res,200,{account:credentials.userAddress,blockers,plan,executionEnabled:false});
 }
 
 async function gridLabAsterDiagnostic(res) {
