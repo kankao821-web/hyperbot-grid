@@ -90,6 +90,15 @@ table{border-collapse:collapse;width:100%;font-size:13px}th,td{padding:10px 8px;
 <div class="field"><label for="perp-collateral">Part du BTC reconnue en marge (%)</label><input id="perp-collateral" type="number" min="0.01" max="100" step="0.01" value="95" required></div>
 <div class="field"><label for="perp-maintenance">Marge de maintenance estimée (%)</label><input id="perp-maintenance" type="number" min="0.01" max="100" step="0.01" value="0.5" required></div>
 </div></details>
+<details id="reinvest-panel" class="grid-advanced" hidden>
+<summary>Réinvestissement BTC et grilles supplémentaires</summary>
+<label><input id="reinvest-enabled" type="checkbox"> Simuler le réinvestissement</label>
+<div class="fields">
+<div class="field"><label for="reinvest-share">Gains nets réinvestis (%)</label><input id="reinvest-share" type="number" min="0" max="100" value="50" required></div>
+<div class="field"><label for="reinvest-budget">Collatéral par grille supplémentaire (USDT)</label><input id="reinvest-budget" type="number" min="1" value="10" required></div>
+<div class="field"><label for="reinvest-max">Nombre total maximal de grilles</label><input id="reinvest-max" type="number" min="1" max="10" value="3" required></div>
+</div>
+</details>
 <button type="submit" id="optimize-perpetual" class="secondary">Remplir automatiquement</button>
 <button type="submit" id="run-perpetual-backtest" hidden>Lancer le backtest Futures</button>
 </form>

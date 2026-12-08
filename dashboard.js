@@ -121,8 +121,10 @@ function editDraft() {
 function currentGridLines() {
   if (e("market").value==="futures") {
     if (renderedChartKey!==chartKey()) return [];
-    const lower=e("perp-low").valueAsNumber, upper=e("perp-high").valueAsNumber;
-    const levels=e("perp-levels").valueAsNumber, price=currentCandles.at(-1)?.close;
+    const price=currentCandles.at(-1)?.close;
+    const lower=e("perp-low").value===""?price*0.97:e("perp-low").valueAsNumber;
+    const upper=e("perp-high").value===""?price*1.03:e("perp-high").valueAsNumber;
+    const levels=e("perp-levels").valueAsNumber;
     if (!(lower>0 && upper>lower && Number.isInteger(levels) && levels>=2 && levels<=30 && price>0)) return [];
     return Array.from({length:levels+1},(_,index)=>{
       const level=lower+(upper-lower)*index/levels;
@@ -367,6 +369,7 @@ function setWorkspaceMode(backtest) {
     e(id).hidden=backtest;
   }
   e("run-perpetual-backtest").hidden=!backtest;
+  e("reinvest-panel").hidden=!backtest;
   e("spot-backtest-controls").hidden=!backtest;
   e("spot-backtest-controls").open=backtest;
   e("perpetual-risk-result").textContent="";
@@ -445,13 +448,12 @@ function fillRecentRange() {
     return result?.orders>=3 ? result.pnl : -Infinity;
   });
   const price=history.at(-1)?.close;
-  if (!best || price<best.config.lowerPrice || price>best.config.upperPrice) {
-    output.textContent="Aucune proposition validée. Essaie une autre unité graphique ou vérifie le capital et les frais.";
-    return;
-  }
-  for(const [key,value] of Object.entries(best.config)) e(key).value=String(value);
+  if (!(price>0)) { output.textContent="Historique Spot indisponible."; return; }
+  const validated=best && price>=best.config.lowerPrice && price<=best.config.upperPrice;
+  const settings=validated ? best.config : {lowerPrice:price*0.97,upperPrice:price*1.03};
+  for(const [key,value] of Object.entries(settings)) e(key).value=String(value);
   editDraft();
-  output.textContent=optimizationSummary(best,config.capital);
+  output.textContent=validated?optimizationSummary(best,config.capital):"Fourchette indicative ±3 %. Aucune grille validée après frais sur cet historique.";
 }
 e("fill-range").onclick=()=>{
   const spotKey="spot:"+e("gridSymbol").value+":"+e("interval").value;
@@ -508,51 +510,76 @@ async function comparePerpetualRisk(event) {
     const collateral=collateralPct/100;
     const floor=Number.isNaN(low)?history[0].close*0.97:low;
     const ceiling=Number.isNaN(high)?history[0].close*1.03:high;
-    function evaluate(limit, period=history, settings={lowerPrice:floor,upperPrice:ceiling,levels}) {
+    const reinvest=backtestMode && !optimize && e("reinvest-enabled").checked;
+    const share=e("reinvest-share").valueAsNumber/100;
+    const extraBudget=e("reinvest-budget").valueAsNumber;
+    const maxGrids=e("reinvest-max").valueAsNumber;
+    function evaluate(limit, period=history, settings={lowerPrice:floor,upperPrice:ceiling,levels}, compound=false) {
       const first=period[0];
       const spacing=(settings.upperPrice-settings.lowerPrice)/settings.levels;
       const entries=Array.from({length:settings.levels},(_,index)=>settings.lowerPrice+index*spacing);
-      const orderNotional=capital*collateral*leverage/settings.levels;
-      let used=0, minimum=Infinity, realized=0, cycles=0, paid=0;
-      const lots=new Map();
+      const grids=[{budget:capital*collateral,lots:new Map()}];
+      let used=0, minimum=Infinity, realized=0, cycles=0, paid=0, btcAdded=0, reinvested=0;
+      const launches=[];
       for (let index=1;index<period.length;index++) {
         const point=period[index], previous=period[index-1].close;
         let exposure=0, unrealized=0;
-        for (const [level,lot] of lots) {
-          if (previous<entries[level]+spacing && point.close>=entries[level]+spacing) {
-            realized+=lot.quantity*(point.close-lot.price);
-            paid+=lot.quantity*point.close*fees;
-            cycles++;
-            lots.delete(level);
-          } else {
-            exposure+=lot.quantity*point.close;
-            unrealized+=lot.quantity*(point.close-lot.price);
+        for (const grid of grids) {
+          for (const [level,lot] of grid.lots) {
+            if (previous<entries[level]+spacing && point.close>=entries[level]+spacing) {
+              realized+=lot.quantity*(point.close-lot.price);
+              paid+=lot.quantity*point.close*fees;
+              cycles++;
+              grid.lots.delete(level);
+            } else {
+              exposure+=lot.quantity*point.close;
+              unrealized+=lot.quantity*(point.close-lot.price);
+            }
           }
         }
-        let equity=capital*point.btc/first.btc*collateral+realized+unrealized-paid+used;
+        let equity=(capital/first.btc+btcAdded)*point.btc*collateral+realized+unrealized-paid+used-reinvested;
         const maintenance=exposure*maintenancePct/100;
         const excess=equity-maintenance;
         minimum=Math.min(minimum,excess);
-        if (exposure>0 && excess<=0) return {used,minimum,breach:point.time,cycles,net:realized+unrealized-paid};
+        if (exposure>0 && excess<=0) return {used,minimum,breach:point.time,cycles,net:realized+unrealized-paid,btcAdded,reinvested,launches};
         if (exposure>0 && excess<=maintenance && used<limit) {
           const topUp=Math.min(tranche,limit-used);
           used+=topUp;
           equity+=topUp;
         }
-        for (let level=0;level<entries.length;level++) {
-          const fee=orderNotional*fees;
-          if (!lots.has(level) && previous>entries[level] && point.close<=entries[level] &&
-              (exposure+orderNotional)/leverage+fee<=equity) {
-            lots.set(level,{quantity:orderNotional/point.close,price:point.close});
-            exposure+=orderNotional;
-            paid+=fee;
-            equity-=fee;
+        if (compound) {
+          const spend=Math.min(share*(realized-paid)-reinvested,equity-exposure/leverage-maintenance);
+          if (spend>0) {
+            btcAdded+=spend*(1-fees)/point.btc;
+            reinvested+=spend;
+            equity-=spend*(1-(1-fees)*collateral);
+          }
+          const allocated=(grids.length-1)*extraBudget;
+          if (grids.length<maxGrids && btcAdded*point.btc*collateral>=allocated+extraBudget &&
+              equity-exposure/leverage-maintenance>=extraBudget && excess>maintenance) {
+            grids.push({budget:extraBudget,lots:new Map()});
+            launches.push(point.time);
+          }
+        }
+        if (exposure>0 && excess<=maintenance) continue;
+        for (const grid of grids) {
+          const notional=grid.budget*leverage/settings.levels;
+          const fee=notional*fees;
+          for (let level=0;level<entries.length;level++) {
+            if (!grid.lots.has(level) && previous>entries[level] && point.close<=entries[level] &&
+                (exposure+notional)/leverage+fee<=equity) {
+              grid.lots.set(level,{quantity:notional/point.close,price:point.close});
+              exposure+=notional;
+              paid+=fee;
+              equity-=fee;
+            }
           }
         }
       }
       const last=period.at(-1).close;
-      const openPnl=[...lots.values()].reduce((sum,lot)=>sum+lot.quantity*(last-lot.price),0);
-      return {used,minimum,breach:null,cycles,net:realized+openPnl-paid};
+      const openPnl=grids.reduce((sum,grid)=>sum+[...grid.lots.values()].reduce(
+        (pnl,lot)=>pnl+lot.quantity*(last-lot.price),0),0);
+      return {used,minimum,breach:null,cycles,net:realized+openPnl-paid,btcAdded,reinvested,launches};
     }
     if (optimize) {
       const best=selectHistoricalGrid(history,history.at(Math.floor(history.length*0.7)-1)?.close,(candidate,period)=>{
@@ -560,15 +587,14 @@ async function comparePerpetualRisk(event) {
         return result.breach===null && result.cycles>0 ? result.net : -Infinity;
       });
       const price=history.at(-1).close;
-      if (!best || price<best.config.lowerPrice || price>best.config.upperPrice) {
-        output.textContent="Aucune proposition validée dans cette simulation. Essaie une autre unité ou un levier plus bas.";
-        return;
-      }
-      e("perp-low").value=String(best.config.lowerPrice);
-      e("perp-high").value=String(best.config.upperPrice);
-      e("perp-levels").value=String(best.config.levels);
+      const validated=best && price>=best.config.lowerPrice && price<=best.config.upperPrice;
+      const settings=validated?best.config:{lowerPrice:price*0.97,upperPrice:price*1.03,levels};
+      e("perp-low").value=String(settings.lowerPrice);
+      e("perp-high").value=String(settings.upperPrice);
+      e("perp-levels").value=String(settings.levels);
       drawGridLines();
-      output.textContent=optimizationSummary(best,capital)+" Financement exclu. Rendement calculé sur le capital de départ.";
+      output.textContent=validated?optimizationSummary(best,capital)+" Financement exclu.":
+        "Fourchette indicative ±3 %. Aucune grille validée après frais sur cet historique.";
       return;
     }
     function describe(result) {
@@ -576,8 +602,14 @@ async function comparePerpetualRisk(event) {
         "seuil franchi le "+new Date(result.breach*1000).toLocaleString("fr-FR");
       return result.cycles+" cycles · PnL grille "+currency(result.net)+" · "+status+" · réserve mobilisée "+currency(result.used)+" · marge excédentaire minimale "+currency(result.minimum);
     }
+    const without=evaluate(0);
+    const withReserve=evaluate(reserve);
+    const compound=reinvest?evaluate(reserve,history,undefined,true):null;
+    const reinvestment=compound ? " Réinvestissement : "+describe(compound)+" · "+compound.btcAdded.toFixed(8)+
+      " BTC achetés ("+currency(compound.reinvested)+") · "+(1+compound.launches.length)+" grilles simulées."+
+      compound.launches.map((time,index)=>" Grille "+(index+2)+" : "+new Date(time*1000).toLocaleDateString("fr-FR")+".").join("") : "";
     output.textContent=pairLabel(symbol)+" · "+history.length+" clôtures "+(period?.interval||interval)+
-      ". Sans renfort : "+describe(evaluate(0))+". Avec renfort : "+describe(evaluate(reserve))+
+      ". Sans renfort : "+describe(without)+". Avec renfort : "+describe(withReserve)+reinvestment+
       ". Frais de trading inclus. Financement et mouvements intra-bougie exclus.";
   } catch(error) {
     output.textContent=error.message;
