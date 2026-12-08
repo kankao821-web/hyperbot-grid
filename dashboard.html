@@ -37,6 +37,9 @@ table{border-collapse:collapse;width:100%;font-size:13px}th,td{padding:10px 8px;
 #backtest-plots figure{margin:12px 0}
 #backtest-plots figcaption{margin-bottom:5px;font-size:.85rem}
 #backtest-report table button{padding:3px 6px}
+#backtest-comparison{display:grid;gap:7px;margin:12px 0}
+.result-bar{display:grid;grid-template-columns:6.5rem minmax(0,1fr) auto;gap:8px;align-items:center;font-size:.85rem}
+.result-bar meter{width:100%;height:14px;accent-color:#45dbb1}
 </style></head>
 <body>
 <header><div class="brand">⬡ HYPER<b>BOT</b> <span class="muted small">ASTER CLOUD</span></div>
@@ -64,12 +67,12 @@ table{border-collapse:collapse;width:100%;font-size:13px}th,td{padding:10px 8px;
 <div class="card" id="backtest-report" hidden>
 <h2 id="backtest-report-title">Résultats du backtest</h2>
 <div class="field" id="backtest-scenario-field"><label for="backtest-scenario">Scénario</label><select id="backtest-scenario"></select></div>
-<p id="backtest-stats" class="row"></p>
+<div id="backtest-comparison" aria-label="Capital avant et après"></div><p id="backtest-stats" class="small"></p>
 <div id="backtest-plots"></div>
 <div class="field"><label for="backtest-cursor">Bougie à examiner</label><input id="backtest-cursor" type="range" min="0" value="0"></div>
 <p id="backtest-reading" aria-live="polite"></p>
-<h3>Opérations simulées</h3>
-<div class="scroll"><table><thead><tr><th>Date</th><th>Opération</th><th>Prix</th><th>Quantité</th><th>Montant USDT</th><th>Frais</th><th>Grille</th></tr></thead><tbody id="backtest-operations"></tbody></table></div>
+<details><summary>Journal des opérations</summary><div class="field"><label for="operation-filter">Afficher</label><select id="operation-filter"><option value="all">Toutes les opérations</option><option value="TOPUP">Renforts uniquement</option><option value="BTC">Achats BTC</option><option value="BUY">Achats</option><option value="SELL">Ventes</option></select></div>
+<div class="scroll"><table><thead><tr><th>Date</th><th>Opération</th><th>Prix</th><th>Quantité</th><th>Montant USDT</th><th>Frais</th><th>Grille</th></tr></thead><tbody id="backtest-operations"></tbody></table></div><p id="operation-empty" class="small" hidden>Aucune opération dans ce filtre.</p></details>
 </div>
 <div class="card" id="trading-journal"><div class="row between"><h2>Journal des transactions · GRID virtuelle</h2><span class="pill" id="trade-count">0 opération</span></div><div class="scroll"><table><thead><tr><th>Date et heure</th><th>Type</th><th>Prix (USDT)</th><th><span id="trade-quantity">Quantité</span></th><th>Montant (USDT)</th><th>Frais</th></tr></thead><tbody id="trades"><tr><td colspan="6" class="muted">Aucune transaction virtuelle.</td></tr></tbody></table></div></div>
 </section>
