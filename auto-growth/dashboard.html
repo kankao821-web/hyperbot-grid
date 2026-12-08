@@ -120,8 +120,12 @@ function render(state) {
   table('position', ['Contrat','Quantité','Entrée','Prix de référence','Stop','Objectif','Liquidation estimée','Funding','Échéance suivante'],
     p ? [[p.symbol, number.format(p.quantity), units(p.entry), units(state.mark), units(p.stop),
       units(p.target), units(state.liquidation), units(p.funding), time(p.next_funding / 1000)]] : [], 'Aucune position ouverte.');
-  table('markets', ['Rang éligible','Contrat','Dernière décision'],
-    state.symbols.map((symbol, i) => [i+1, symbol, state.decisions[symbol] || 'En attente']), 'Classement indisponible.');
+  const percent = value => value == null ? '—' : number.format(Math.round(value * 10000) / 100) + ' %';
+  table('markets', ['Rang éligible','Contrat','Hausse estimée à 1 h','Rendement net estimé','Dernière décision'],
+    state.symbols.map((symbol, i) => {
+      const signal = state.signals?.[symbol];
+      return [i+1, symbol, percent(signal?.probability_up), percent(signal?.net_edge), state.decisions[symbol] || 'En attente'];
+    }), 'Classement indisponible.');
   table('trades', ['Clôture','Contrat','Entrée','Sortie','Frais','Funding','Net','Motif'],
     state.trades.map(t => [time(t.closed), t.symbol, units(t.entry), units(t.exit), units(t.fees),
       units(t.funding), units(t.net), t.reason]), 'Aucune position clôturée.');

@@ -10,6 +10,7 @@ from threading import Thread
 from urllib.error import HTTPError
 
 import market
+from markov import BAR_MS, forecast, net_edge
 from risk import liquidation_price, positive, settlement, size
 
 HERE = Path(__file__).resolve().parent
@@ -18,6 +19,8 @@ FEE = 0.0004
 SLIPPAGE = 0.0005
 HOUR = 3600
 DAY = 86400
+MIN_EDGE = 0.001
+MIN_PROBABILITY = 0.55
 STATE_PATH = Path(os.environ.get("PAPER_STATE_PATH") or
                   Path(os.environ.get("RAILWAY_VOLUME_MOUNT_PATH", HERE / "data")) / "state.json")
 
@@ -64,6 +67,15 @@ class Simulator:
                     raise ValueError("Cours périmé")
             return mark, book
 
+        active_signal = None
+        if position and position.get("signal_bar") is not None:
+            active_signal = self.signals.get(position["symbol"])
+            if not active_signal or now_ms - active_signal["close_time"] > BAR_MS:
+                try:
+                    active_signal = market_signal(position["symbol"], now_ms)
+                    self.signals[position["symbol"]] = active_signal
+                except (OSError, ValueError, KeyError):
+                    logging.warning("Signal indisponible pour la position ouverte")
         if position:
             mark, book = quote(position["symbol"])
             mark_price = positive(mark["markPrice"])
@@ -78,7 +90,10 @@ class Simulator:
             threshold = liquidation_price(position, FEE)
             reason = ("Liquidation simulée" if mark_price <= threshold else
                       "Stop" if bid <= position["stop"] else
-                      "Objectif" if bid >= position["target"] else None)
+                      "Objectif" if bid >= position["target"] else
+                      "Signal Markov affaibli" if active_signal and (
+                          active_signal["expected"] <= -2 * FEE or active_signal["probability_up"] < 0.5
+                      ) else None)
             state["mark"] = mark_price
             state["liquidation"] = threshold
             if reason:
@@ -123,10 +138,11 @@ class Simulator:
         if now >= self.signal_at and not state["position"]:
             with ThreadPoolExecutor(max_workers=4) as pool:
                 self.signals = dict(zip(self.contracts, pool.map(
-                    lambda symbol: breakout(symbol, now_ms), self.contracts)))
+                    lambda symbol: market_signal(symbol, now_ms), self.contracts)))
             self.signal_at = (int(now) // 900 + 1) * 900 + 2
 
-        state = dict(self.state, symbols=list(self.contracts), decisions={})
+        state = dict(self.state, symbols=list(self.contracts), decisions={},
+                     signals={symbol: self.signals.get(symbol) for symbol in self.contracts})
         for symbol, contract in self.contracts.items():
             decisions = state["decisions"]
             decisions[symbol] = "En surveillance"
@@ -135,10 +151,11 @@ class Simulator:
             if state["daily_halt"] or state["total_halt"]:
                 decisions[symbol] = "Entrées suspendues par le seuil de perte"
                 continue
-            signal, close_time = self.signals.get(symbol, (False, 0))
-            if not signal or now_ms - close_time > 900_000:
-                decisions[symbol] = "Pas de cassure confirmée"
+            signal = self.signals.get(symbol)
+            if not signal or now_ms - signal["close_time"] > BAR_MS:
+                decisions[symbol] = "Historique insuffisant ou signal périmé"
                 continue
+            close_time = signal["close_time"]
             if close_time <= state.get("last_entry_bar", 0):
                 decisions[symbol] = "Bougie déjà utilisée"
                 continue
@@ -148,6 +165,11 @@ class Simulator:
                 bid = positive(book["bidPrice"])
                 if not 0 <= ask / bid - 1 <= 0.002:
                     decisions[symbol] = "Écart achat/vente excessif"
+                    continue
+                edge = net_edge(signal, bid, ask, FEE, SLIPPAGE)
+                state["signals"][symbol] = dict(signal, net_edge=edge)
+                if edge < MIN_EDGE or signal["probability_up"] < MIN_PROBABILITY:
+                    decisions[symbol] = "Avantage net insuffisant"
                     continue
                 entry = ask * (1 + SLIPPAGE)
                 stop = entry * 0.994
@@ -169,7 +191,7 @@ class Simulator:
                 mark_price = positive(mark["markPrice"])
                 state["position"] = dict(symbol=symbol, quantity=quantity, entry=entry, stop=stop,
                                          target=entry * 1.012, margin=entry * quantity / leverage,
-                                         opened=now, entry_fee=entry * quantity * FEE,
+                                         opened=now, signal_bar=close_time, entry_fee=entry * quantity * FEE,
                                          funding=0, next_funding=next_funding,
                                          last_funding=now_ms, maintenance=maintenance,
                                          liquidation_fee=liquidation_fee)
@@ -200,12 +222,9 @@ class Simulator:
 
 
 
-def breakout(symbol, now_ms):
-    rows = [row for row in market.candles(symbol, limit=22) if int(row[6]) < now_ms]
-    if len(rows) < 21:
-        return False, 0
-    return (positive(rows[-1][4]) > max(positive(row[2]) for row in rows[-21:-1]),
-            int(rows[-1][6]))
+def market_signal(symbol, now_ms):
+    return forecast(market.candles(symbol, limit=501), now_ms)
+
 
 def apply_funding(position, now_ms, mark_price):
     rows = market.get_json(market.ASTER, "/fapi/v3/fundingRate", {
