@@ -190,6 +190,43 @@ function marketOptions(pairs) {
     .map(pair => new Option(pairLabel(pair.symbol), pair.symbol));
 }
 
+const chartPairs = {spot: [], futures: []};
+const favorites = new Set();
+try {
+  const saved = JSON.parse(localStorage.getItem("aster-chart-favorites") || "[]");
+  if (Array.isArray(saved)) saved.filter(value => typeof value === "string").forEach(value => favorites.add(value));
+} catch {}
+
+function renderChartPairs() {
+  const market = e("market").value;
+  const select = e("symbol"), selected = select.value;
+  const search = e("pair-search").value.toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const order = e("pair-order").value;
+  const pairs = chartPairs[market].filter(pair => pair.symbol.includes(search) &&
+    (order !== "favorites" || favorites.has(market + ":" + pair.symbol)));
+  pairs.sort((a, b) => {
+    const byName = a.symbol.localeCompare(b.symbol);
+    return order === "volume" ? (b.volume24h ?? -1) - (a.volume24h ?? -1) || byName : byName;
+  });
+  const options = pairs.map(pair => {
+    const star = favorites.has(market + ":" + pair.symbol) ? "★ " : "";
+    const volume = pair.volume24h == null ? "" : " · " +
+      pair.volume24h.toLocaleString("fr-FR", {notation:"compact", maximumFractionDigits:1}) + " USDT";
+    return new Option(star + pairLabel(pair.symbol) + volume, pair.symbol);
+  });
+  if (selected && !pairs.some(pair => pair.symbol === selected)) {
+    options.unshift(new Option(pairLabel(selected) + " (graphique actuel)", selected));
+  }
+  select.replaceChildren(...options);
+  if (selected) select.value = selected;
+  const starred = favorites.has(market + ":" + select.value);
+  const button = e("pair-favorite");
+  button.disabled = !chartPairs[market].some(pair => pair.symbol === select.value);
+  button.ariaPressed = String(starred);
+  button.textContent = starred ? "★ Retirer des favoris" : "☆ Ajouter aux favoris";
+  e("pair-count").textContent = pairs.length ? pairs.length + " paire(s)" : "Aucune paire dans ce filtre";
+}
+
 async function loadSymbols(market = e("market").value) {
   try {
     const d = await api("/api/symbols?market=" + market);
@@ -208,9 +245,11 @@ async function loadSymbols(market = e("market").value) {
     const select = e("symbol");
     const selected = select.value;
     select.replaceChildren(...marketOptions(d.all));
+    chartPairs[market] = d.all;
     const followed = e("follow-grid").checked && market === "spot";
     selectPair(select, followed || d.all.some(pair => pair.symbol === selected) ? selected : select.options[0].value);
     syncChartToGrid();
+    renderChartPairs();
     if (selected !== select.value) refreshSelection();
   } catch (err) {
     errorMessage(err, "diag");
@@ -245,7 +284,16 @@ async function command(which){if(which==="reset"&&lastGrid&&!lastGrid.reference)
 }const b=e(which);b.disabled=true;e("grid-msg").style.color="#9baec2";e("grid-msg").textContent="Exécution côté serveur…";try{if(which==="reset"&&!confirm("Réinitialiser la simulation et effacer son historique virtuel ?"))return;const body=which==="start"?JSON.stringify({resume:!!lastGrid?.reference,...(lastGrid?.reference?lastGrid.config:draftConfig()),symbol:lastGrid?.reference?lastGrid.symbol:e("gridSymbol").value,market:"spot",mode:"paper"}):"{}";if(which==="start"&&!lastGrid?.reference&&!window.PaperGrid?.valid(draftConfig()))throw Error("Vérifie les paramètres de la grille avant de démarrer.");await api("/api/grid/"+which,{method:"POST",body});if(which==="start"&&!lastGrid?.reference)draftDirty=false;e("grid-msg").textContent=which==="start"?"Simulation active sur Railway, indépendante de ce navigateur.":which==="stop"?"Robot virtuel arrêté.":"Simulation réinitialisée.";await refreshState()}catch(err){errorMessage(err)}finally{b.disabled=which==="start"?!!lastGrid?.running:which==="stop"?!lastGrid?.running:false}}
 e("start").onclick=()=>command("start");e("stop").onclick=()=>command("stop");e("reset").onclick=()=>command("reset");e("refresh").onclick=()=>Promise.all([refreshMarket(),refreshState(),refreshChart()]);
 e("market").onchange=()=>{pendingAutoFill=null;e("follow-grid").checked=false;refreshSelection();drawGridLines();void loadSymbols()};
-e("symbol").onchange=()=>{pendingAutoFill=null;e("follow-grid").checked=false;refreshSelection();drawGridLines()};
+e("pair-search").oninput=renderChartPairs;
+e("pair-order").onchange=renderChartPairs;
+e("pair-favorite").onclick=()=>{
+  const key=marketKey();
+  if (favorites.has(key)) favorites.delete(key);
+  else favorites.add(key);
+  try { localStorage.setItem("aster-chart-favorites", JSON.stringify([...favorites])); } catch {}
+  renderChartPairs();
+};
+e("symbol").onchange=()=>{renderChartPairs();pendingAutoFill=null;e("follow-grid").checked=false;refreshSelection();drawGridLines()};
 e("interval").onchange=()=>{pendingAutoFill=null;refreshSelection()};
 e("gridSymbol").onchange=()=>{
   pendingAutoFill=null;
