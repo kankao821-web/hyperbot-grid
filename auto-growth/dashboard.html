@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="fr">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aster Auto Growth · Simulation</title>
+<style>
+:root{color-scheme:dark;font:16px system-ui;background:#0b141a;color:#ecf6f5}
+*{box-sizing:border-box}body{max-width:1160px;margin:auto;padding:2rem 1rem}
+header{margin-bottom:2rem}h1{font-size:clamp(2rem,6vw,3.8rem);margin:.35rem 0}
+h2{font-size:1.15rem}p,small,th{color:#a7bac1}.tag{color:#86e7c4;font-weight:700}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:.75rem}
+.card,section{background:#14232c;border:1px solid #2c414a;border-radius:12px;padding:1rem}
+.card strong{display:block;font-size:1.45rem;margin-top:.4rem}section{margin-top:1rem}
+table{width:100%;border-collapse:collapse;text-align:left}th,td{padding:.6rem;border-bottom:1px solid #344952;white-space:nowrap}
+.scroll{overflow:auto}canvas{width:100%;height:220px;display:block}footer{margin-top:1rem}
+</style>
+<main>
+<header>
+<div class="tag">SIMULATION · PERPÉTUELS USDT · LONG ×3</div>
+<h1>Aster Auto Growth</h1>
+<p id="status" role="status">Chargement…</p>
+</header>
+<div class="cards" id="metrics"></div>
+<section><h2>Évolution du capital</h2><canvas id="chart" role="img" aria-label="Courbe des fonds propres simulés sur les derniers relevés"></canvas><p id="range"></p></section>
+<section><h2>Position ouverte</h2><div class="scroll" id="position"></div></section>
+<section><h2>Univers dynamique</h2><div class="scroll" id="markets"></div></section>
+<section><h2>Journal des positions clôturées</h2><div class="scroll" id="trades"></div></section>
+<footer><small>Capital de départ de 20 USDT fictifs. Frais simulés de 0,04 % par exécution, glissement de 0,05 % par sens. Funding positif = coût pour un long. Liquidation estimée à partir du prix de référence et des paramètres publics. Les mouvements entre deux relevés peuvent échapper au modèle.</small></footer>
+</main>
+<script>
+const number = new Intl.NumberFormat('fr-FR', {maximumFractionDigits: 8});
+const date = new Intl.DateTimeFormat('fr-FR', {dateStyle:'short', timeStyle:'medium',timeZone:'Europe/Paris'});
+const units = value => value == null ? '—' : number.format(value) + ' USDT';
+const time = value => value ? date.format(value * 1000) : '—';
+const byId = id => document.getElementById(id);
+
+function table(id, headings, rows, empty) {
+  const panel = byId(id);
+  panel.replaceChildren();
+  if (!rows.length) {
+    panel.textContent = empty;
+    return;
+  }
+  const table = document.createElement('table');
+  const header = table.createTHead().insertRow();
+  for (const heading of headings) {
+    const cell = document.createElement('th');
+    cell.scope = 'col';
+    cell.textContent = heading;
+    header.append(cell);
+  }
+  const body = table.createTBody();
+  for (const row of rows) {
+    const tr = body.insertRow();
+    for (const value of row) tr.insertCell().textContent = value;
+  }
+  panel.append(table);
+}
+
+let curve = [];
+function draw() {
+  const canvas = byId('chart');
+  const ratio = window.devicePixelRatio || 1;
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  canvas.width = w * ratio;
+  canvas.height = h * ratio;
+  if (!curve.length) return;
+  const ctx = canvas.getContext('2d');
+  ctx.scale(ratio, ratio);
+  const values = curve.map(point => point[1]);
+  const low = Math.min(20, ...values) - .005, high = Math.max(20, ...values) + .005;
+  const start = curve[0][0], end = curve.at(-1)[0];
+  const y = value => h - 16 - ((value - low) / (high - low)) * (h - 32);
+  ctx.strokeStyle = '#50646e';
+  ctx.beginPath();
+  ctx.moveTo(6, y(20));
+  ctx.lineTo(w - 6, y(20));
+  ctx.stroke();
+  ctx.strokeStyle = '#86e7c4';
+  ctx.fillStyle = '#86e7c4';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  for (const [timestamp, value] of curve) {
+    const x = 6 + (timestamp - start) / Math.max(1, end - start) * (w - 12);
+    ctx.lineTo(x, y(value));
+  }
+  ctx.stroke();
+  if (curve.length === 1) ctx.fillRect(4, y(values[0]) - 2, 4, 4);
+}
+
+function render(state) {
+  const values = [
+    ['Fonds propres', state.equity ?? state.cash],
+    ['Solde réalisé', state.cash],
+    ['Résultat net réalisé', state.realized],
+    ['Frais clôturés', state.fees],
+    ['Funding clôturé', state.funding],
+    ['Marge engagée', state.position?.margin ?? 0],
+    ['Positions clôturées', state.count],
+  ];
+  byId('metrics').replaceChildren(...values.map(([label, value], index) => {
+    const card = document.createElement('div');
+    card.className = 'card';
+    const name = document.createElement('small');
+    name.textContent = label;
+    const figure = document.createElement('strong');
+    figure.textContent = index === 6 ? number.format(value) : units(value);
+    card.append(name, figure);
+    return card;
+  }));
+  const stale = state.last_scan && Date.now() / 1000 - state.last_scan > 180;
+  const halt = state.total_halt ? ' · Entrées suspendues par le seuil total' :
+    state.daily_halt ? ' · Entrées suspendues pour la journée UTC' : '';
+  byId('status').textContent = (stale ? 'Dernier relevé périmé' : state.status) + halt + ' · ' + time(state.last_scan);
+  curve = state.curve;
+  byId('range').textContent = curve.length ? time(curve[0][0]) + ' → ' + time(curve.at(-1)[0]) : 'En attente de données de marché.';
+  draw();
+
+  const p = state.position;
+  table('position', ['Contrat','Quantité','Entrée','Prix de référence','Stop','Objectif','Liquidation estimée','Funding','Échéance suivante'],
+    p ? [[p.symbol, number.format(p.quantity), units(p.entry), units(state.mark), units(p.stop),
+      units(p.target), units(state.liquidation), units(p.funding), time(p.next_funding / 1000)]] : [], 'Aucune position ouverte.');
+  table('markets', ['Rang éligible','Contrat','Dernière décision'],
+    state.symbols.map((symbol, i) => [i+1, symbol, state.decisions[symbol] || 'En attente']), 'Classement indisponible.');
+  table('trades', ['Clôture','Contrat','Entrée','Sortie','Frais','Funding','Net','Motif'],
+    state.trades.map(t => [time(t.closed), t.symbol, units(t.entry), units(t.exit), units(t.fees),
+      units(t.funding), units(t.net), t.reason]), 'Aucune position clôturée.');
+}
+
+async function refresh() {
+  try {
+    const response = await fetch('/api/state', {signal: AbortSignal.timeout(8000)});
+    if (!response.ok) throw new Error('HTTP');
+    render(await response.json());
+  } catch {
+    byId('status').textContent = 'Connexion au simulateur indisponible · nouvelle tentative automatique';
+  } finally {
+    setTimeout(refresh, 15000);
+  }
+}
+window.addEventListener('resize', draw);
+refresh();
+</script>

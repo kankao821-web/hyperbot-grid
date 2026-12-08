@@ -1,30 +1,47 @@
-"""Paper-only accounting; no exchange credentials or order execution."""
-from dataclasses import dataclass
-from math import isfinite
+"""Accounting and market-order sizing for an isolated, simulated long."""
+from decimal import Decimal
+from math import floor, isfinite
 
-@dataclass
-class PaperAccount:
-    cash: float = 20.0
-    day_start: float = 20.0
-    halted: bool = False
-    leverage: int = 3
 
-    def allowed(self, margin, entry, stop, fee_rate=0.001):
-        if not all(isfinite(x) for x in (margin, entry, stop, fee_rate)):
-            return False
-        if self.halted or not (0 < margin <= self.cash and 0 < stop < entry and 0 <= fee_rate < 1):
-            return False
-        risk = margin * self.leverage * ((entry-stop)/entry + 2*fee_rate)
-        budget = min(0.20 + self.cash-self.day_start, self.cash-19.0)
-        return risk <= budget
+def size(contract, entry, stop, cash, budget, fee, leverage, ask_quantity):
+    filters = {item["filterType"]: item for item in contract["filters"]}
+    lot = filters["MARKET_LOT_SIZE"]
+    lot_step = Decimal(lot["stepSize"])
+    if lot_step <= 0:
+        lot_step = Decimal(filters["LOT_SIZE"]["stepSize"])
+    if lot_step <= 0 or budget <= 0:
+        return 0
+    notional = min(
+        cash * 0.25 * leverage,
+        cash / (1 / leverage + fee),
+        budget / (1 - stop / entry + 2 * fee + 0.001),
+    )
+    quantity = float(floor(Decimal(str(min(notional / entry, ask_quantity, float(lot["maxQty"])))) / lot_step) * lot_step)
+    notional_filter = filters["MIN_NOTIONAL"]
+    minimum = float(notional_filter["notional"])
+    if quantity < float(lot["minQty"]) or quantity * entry < minimum:
+        return 0
+    return quantity
 
-    def settle(self, margin, entry, exit_price, fee_rate=0.001, funding=0.0):
-        if not all(isfinite(x) for x in (margin,entry,exit_price,fee_rate,funding)):
-            raise ValueError("Invalid input")
-        if not (0 < margin <= self.cash and entry > 0 and exit_price > 0 and 0 <= fee_rate < 1):
-            raise ValueError("Invalid position")
-        notional = margin*self.leverage
-        pnl = notional*(exit_price/entry-1)-notional*fee_rate*(1+exit_price/entry)-funding
-        self.cash += pnl
-        self.halted = self.halted or self.cash <= 19 or self.cash <= self.day_start-0.20
-        return pnl
+
+def liquidation_price(position, fee):
+    quantity = position["quantity"]
+    collateral = position["margin"] - position["entry_fee"] - position["funding"]
+    return max(0, (position["entry"] - collateral / quantity) /
+               (1 - position["maintenance"] - position["liquidation_fee"] - fee))
+
+
+def settlement(position, price, fee, liquidated=False):
+    quantity = position["quantity"]
+    exit_fee = quantity * price * (fee + (position["liquidation_fee"] if liquidated else 0))
+    net = quantity * (price - position["entry"]) - position["entry_fee"] - exit_fee - position["funding"]
+    if liquidated:
+        net = max(net, -position["margin"])
+    return net, exit_fee
+
+
+def positive(value):
+    number = float(value)
+    if not isfinite(number) or number <= 0:
+        raise ValueError("Cours ou quantité invalide")
+    return number
