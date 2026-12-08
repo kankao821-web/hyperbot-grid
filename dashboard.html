@@ -6,6 +6,7 @@
 *{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at 80% -20%,#17344a55,transparent 40%),#070d17;color:#ebf1fa}
 header{position:sticky;top:0;z-index:10;background:#0b1421ef;backdrop-filter:blur(16px);border-bottom:1px solid #243449;padding:14px 4%;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .brand{font-weight:850;font-size:20px;letter-spacing:.4px}.brand b{color:#51d9b7}.tag{border:1px solid #3e6a61;color:#80e2c6;border-radius:30px;padding:6px 11px;font-size:12px}
+[hidden]{display:none!important}
 main{max-width:1480px;margin:auto;padding:26px 3.2% 65px}
 h1{margin:0 0 7px;font-size:clamp(24px,3.3vw,38px);letter-spacing:-1px}h2{font-size:17px;letter-spacing:-.3px;margin:0 0 16px}
 .muted{color:#9caec4}.small{font-size:12px}.notice{background:#251f17;border:1px solid #635032;padding:12px 16px;border-radius:12px;margin:18px 0;color:#eac58c;line-height:1.55}
@@ -39,6 +40,10 @@ table{border-collapse:collapse;width:100%;font-size:13px}th,td{padding:10px 8px;
 <div class="card"><div class="muted small">Valeur GRID virtuelle</div><div class="stat" id="nav">—</div><div class="small muted"><span id="nav-assets">Portefeuille virtuel valorisé</span></div></div>
 <div class="card"><div class="muted small">Résultat virtuel</div><div class="stat" id="pnl">—</div><div class="small muted">Frais simulés inclus</div></div>
 </div>
+<nav class="row" aria-label="Mode de travail" style="margin-bottom:16px">
+<button id="mode-trading" type="button" aria-pressed="true">Trading</button>
+<button id="mode-backtest" type="button" class="secondary" aria-pressed="false">Backtest</button>
+</nav>
 <div class="two">
 <section>
 <div class="card"><div class="row between" style="margin-bottom:15px"><h2>Graphique de marché · TradingView Lightweight Charts</h2><div class="row"><div class="field"><label for="market">Marché du graphique</label><select id="market"><option value="spot">Spot</option><option value="futures" selected>Futures perpétuels</option></select></div><div class="field"><label for="pair-search">Chercher une crypto</label><input id="pair-search" type="search" placeholder="HYPE, BTC, ETH…"></div><div class="field"><label for="pair-order">Classement</label><select id="pair-order"><option value="volume">Volume 24 h</option><option value="alphabet">A–Z</option><option value="favorites">Favoris</option></select></div><div class="field"><label for="symbol">Paire</label><select id="symbol"><option value="HYPEUSDT">HYPE/USDT</option></select><button type="button" class="secondary" id="pair-favorite" aria-pressed="false">☆ Ajouter aux favoris</button><small id="pair-count" aria-live="polite"></small></div><div class="field"><label for="interval">Intervalle</label><select id="interval"><option value="1m">1 minute</option><option value="5m" selected>5 minutes</option><option value="15m">15 minutes</option><option value="1h">1 heure</option><option value="2h">2 heures</option><option value="3h">3 heures</option><option value="4h">4 heures</option><option value="1d">1 jour</option></select></div></div></div>
@@ -46,12 +51,12 @@ table{border-collapse:collapse;width:100%;font-size:13px}th,td{padding:10px 8px;
 <div id="chart"><canvas id="fallback"></canvas></div><div id="chart-info">Chargement des bougies Aster…</div>
 <div class="row" style="margin-top:10px"><span class="pill">Chandeliers</span><span class="pill">Volumes</span><span class="pill" style="color:#a78bfa">MM 7</span><span class="pill" style="color:#f4ca59">MM 30</span><span class="pill" style="color:#54a9ff">MM 99</span></div>
 </div>
-<div class="card"><div class="row between"><h2>Journal des transactions · GRID virtuelle</h2><span class="pill" id="trade-count">0 opération</span></div><div class="scroll"><table><thead><tr><th>Date et heure</th><th>Type</th><th>Prix (USDT)</th><th><span id="trade-quantity">Quantité</span></th><th>Montant (USDT)</th><th>Frais</th></tr></thead><tbody id="trades"><tr><td colspan="6" class="muted">Aucune transaction virtuelle.</td></tr></tbody></table></div></div>
+<div class="card" id="trading-journal"><div class="row between"><h2>Journal des transactions · GRID virtuelle</h2><span class="pill" id="trade-count">0 opération</span></div><div class="scroll"><table><thead><tr><th>Date et heure</th><th>Type</th><th>Prix (USDT)</th><th><span id="trade-quantity">Quantité</span></th><th>Montant (USDT)</th><th>Frais</th></tr></thead><tbody id="trades"><tr><td colspan="6" class="muted">Aucune transaction virtuelle.</td></tr></tbody></table></div></div>
 </section>
 <aside>
 <div class="card" id="perpetual-backtest">
 <h2>Robot GRID · Futures perpétuels</h2>
-<p class="small muted">Backtest d’une grille longue sur le perpétuel affiché, avec BTC en collatéral simulé.</p>
+<p class="small muted">Grille longue · BTC en collatéral simulé</p>
 <form id="perpetual-risk-form">
 <div class="fields">
 <div class="field"><label for="perp-low">Prix bas (USDT)</label><input id="perp-low" type="number" min="0" step="any" placeholder="Auto"></div>
@@ -68,7 +73,7 @@ table{border-collapse:collapse;width:100%;font-size:13px}th,td{padding:10px 8px;
 <div class="field"><label for="perp-maintenance">Marge de maintenance estimée (%)</label><input id="perp-maintenance" type="number" min="0.01" max="100" step="0.01" value="0.5" required></div>
 </div></details>
 <button type="submit" id="optimize-perpetual" class="secondary">Remplir automatiquement</button>
-<button type="submit" id="run-perpetual-backtest">Lancer le backtest Futures</button>
+<button type="submit" id="run-perpetual-backtest" hidden>Lancer le backtest Futures</button>
 </form>
 <p id="perpetual-risk-result" aria-live="polite"></p>
 </div>
@@ -87,7 +92,7 @@ table{border-collapse:collapse;width:100%;font-size:13px}th,td{padding:10px 8px;
   <div id="spot-optimization" class="small" aria-live="polite"></div>
   <strong id="preview-title">Aperçu des réglages</strong>
   <div class="small" id="preview-budget"></div>
-  <details>
+  <details id="spot-backtest-controls" hidden>
     <summary>Backtest de la grille Spot</summary>
     <div class="field">
       <label for="backtest-window">Historique à rejouer</label>
@@ -114,9 +119,9 @@ table{border-collapse:collapse;width:100%;font-size:13px}th,td{padding:10px 8px;
 </details>
 </div>
 <button class="secondary" id="restore-grid" type="button" hidden>Revenir aux réglages du robot</button>
-<div class="row"><button id="start">▶ Démarrer 24 h/24</button><button class="danger" id="reset">↺ Réinitialiser</button></div><div id="grid-msg">Paramètre ton capital et clique sur Démarrer. Pour modifier une simulation déjà lancée, arrête-la puis réinitialise-la.</div>
+<div class="row" id="spot-trading-actions"><button id="start">▶ Démarrer 24 h/24</button><button class="danger" id="reset">↺ Réinitialiser</button></div><div id="grid-msg">Paramètre ton capital et clique sur Démarrer. Pour modifier une simulation déjà lancée, arrête-la puis réinitialise-la.</div>
 </div>
-<a href="#account-settings">Paramètres du compte Aster</a>
+<a id="account-settings-link" href="#account-settings">Paramètres du compte Aster</a>
 </aside>
 </div>
 <details class="card" id="account-settings"><summary>Compte Aster · connexion en lecture seule</summary>

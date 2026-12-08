@@ -119,6 +119,20 @@ function editDraft() {
 }
 
 function currentGridLines() {
+  if (e("market").value==="futures") {
+    if (renderedChartKey!==chartKey()) return [];
+    const lower=e("perp-low").valueAsNumber, upper=e("perp-high").valueAsNumber;
+    const levels=e("perp-levels").valueAsNumber, price=currentCandles.at(-1)?.close;
+    if (!(lower>0 && upper>lower && Number.isInteger(levels) && levels>=2 && levels<=30 && price>0)) return [];
+    return Array.from({length:levels+1},(_,index)=>{
+      const level=lower+(upper-lower)*index/levels;
+      return {
+        price:level,
+        title:index===0?"Borne basse":index===levels?"Borne haute":"",
+        color:level<price?"#45dbb1":"#f47787",
+      };
+    });
+  }
   if ((draftDirty||!lastGrid?.reference) && marketKey()==="spot:"+e("gridSymbol").value) return previewLines;
   if (marketKey() !== "spot:" + lastGrid?.symbol || !lastGrid.gridTriggers) return [];
   const { buy, reference, sell } = lastGrid.gridTriggers;
@@ -283,6 +297,23 @@ async function command(which){if(which==="reset"&&lastGrid&&!lastGrid.reference)
   return;
 }const b=e(which);b.disabled=true;e("grid-msg").style.color="#9baec2";e("grid-msg").textContent="Exécution côté serveur…";try{if(which==="reset"&&!confirm("Réinitialiser la simulation et effacer son historique virtuel ?"))return;const body=which==="start"?JSON.stringify({resume:!!lastGrid?.reference,...(lastGrid?.reference?lastGrid.config:draftConfig()),symbol:lastGrid?.reference?lastGrid.symbol:e("gridSymbol").value,market:"spot",mode:"paper"}):"{}";if(which==="start"&&!lastGrid?.reference&&!window.PaperGrid?.valid(draftConfig()))throw Error("Vérifie les paramètres de la grille avant de démarrer.");await api("/api/grid/"+which,{method:"POST",body});if(which==="start"&&!lastGrid?.reference)draftDirty=false;e("grid-msg").textContent=which==="start"?"Simulation active sur Railway, indépendante de ce navigateur.":which==="stop"?"Robot virtuel arrêté.":"Simulation réinitialisée.";await refreshState()}catch(err){errorMessage(err)}finally{b.disabled=which==="start"?!!lastGrid?.running:which==="stop"?!lastGrid?.running:false}}
 e("start").onclick=()=>command("start");e("stop").onclick=()=>command("stop");e("reset").onclick=()=>command("reset");e("refresh").onclick=()=>Promise.all([refreshMarket(),refreshState(),refreshChart()]);
+let backtestMode=false;
+function setWorkspaceMode(backtest) {
+  backtestMode=backtest;
+  e("mode-trading").ariaPressed=String(!backtest);
+  e("mode-trading").className=backtest?"secondary":"";
+  e("mode-backtest").ariaPressed=String(backtest);
+  e("mode-backtest").className=backtest?"":"secondary";
+  for (const id of ["trading-journal","spot-trading-actions","stop","grid-msg","account-settings","account-settings-link"]) {
+    e(id).hidden=backtest;
+  }
+  e("run-perpetual-backtest").hidden=!backtest;
+  e("spot-backtest-controls").hidden=!backtest;
+  e("spot-backtest-controls").open=backtest;
+  e("perpetual-risk-result").textContent="";
+}
+e("mode-trading").onclick=()=>setWorkspaceMode(false);
+e("mode-backtest").onclick=()=>setWorkspaceMode(true);
 function updateGridPanel() {
   const futures=e("market").value==="futures";
   e("spot-grid-panel").hidden=futures;
@@ -383,12 +414,13 @@ window.addEventListener("unhandledrejection",ev=>{const box=e("api-message");if(
 async function comparePerpetualRisk(event) {
   event.preventDefault();
   const output=e("perpetual-risk-result");
+  const initialMode=backtestMode;
   const key=chartKey(), interval=e("interval").value, symbol=e("symbol").value;
   const [capital,leverage,reserve,tranche,collateralPct,maintenancePct]=[
     "capital","leverage","reserve","tranche","collateral","maintenance",
   ].map(name=>e("perp-"+name).valueAsNumber);
   const fees=e("perp-fees").valueAsNumber/10000;
-  const optimize=event.submitter?.id==="optimize-perpetual";
+  const optimize=!backtestMode || event.submitter?.id==="optimize-perpetual";
   if (!(fees>=0 && fees<=0.01)) {
     output.textContent="Vérifie les frais de trading dans les options avancées.";
     return;
@@ -408,6 +440,7 @@ async function comparePerpetualRisk(event) {
       api("/api/candles?market=futures&symbol="+encodeURIComponent(symbol)+"&interval="+interval),
       api("/api/candles?market=spot&symbol=BTCUSDT&interval="+interval),
     ]);
+    if (initialMode!==backtestMode) return;
     if (key!==chartKey()) { output.textContent="La paire ou l’intervalle a changé. Relance le backtest."; return; }
     const btcByTime=new Map(btc.candles.slice(0,-1).map(({time,close})=>[time,close]));
     const history=contract.candles.slice(0,-1).map(({time,close})=>({time,close,btc:btcByTime.get(time)}))
@@ -475,6 +508,7 @@ async function comparePerpetualRisk(event) {
       e("perp-low").value=String(best.config.lowerPrice);
       e("perp-high").value=String(best.config.upperPrice);
       e("perp-levels").value=String(best.config.levels);
+      drawGridLines();
       output.textContent=optimizationSummary(best,capital)+" Financement exclu. Rendement calculé sur le capital de départ.";
       return;
     }
@@ -494,6 +528,7 @@ async function comparePerpetualRisk(event) {
 }
 
 e("perpetual-risk-form").onsubmit=comparePerpetualRisk;
+for (const id of ["perp-low","perp-high","perp-levels"]) e(id).oninput=drawGridLines;
 e("backtest-window").onchange=renderPreview;
 updateGridPanel();
 void refreshState();
