@@ -1,6 +1,7 @@
 "use strict";
 
 const fs=require("node:fs/promises");
+const {advanceTestnetGrid}=require("../aster-testnet-grid");
 const path=require("node:path");
 const {createTestnetGridCycle}=require("../aster-futures-cycle");
 
@@ -21,13 +22,19 @@ async function main() {
   }
   const draft=JSON.parse(await fs.readFile(sessionFile,"utf8"));
   const advance=createTestnetGridCycle(path.resolve(journalDirectory),credentials);
+  if (Array.isArray(draft.levels)) {
+    const results=await advanceTestnetGrid({directory:path.resolve(journalDirectory),
+      scope:credentials.userAddress,levels:draft.levels,budget:draft.budget},advance);
+    console.log(JSON.stringify(results));
+    return;
+  }
   const {state,buy,sell}=await advance(draft);
   console.log(JSON.stringify({state,buy:buy?.status,sell:sell?.status}));
 }
 main().catch(error=>{
   const code=Number.isInteger(error.code)?" (code Aster "+error.code+")":"";
   const safeMessage=error instanceof SyntaxError ? "Les réglages JSON sont invalides." :
-    /^Utilisation|^Les trois|^Identifiant|^Quantité|^Paire/.test(error.message) ? error.message :
+    /^Utilisation|^Les trois|^Identifiant|^Quantité|^Paire|^Le nominal|^Les réglages diffèrent|^Niveau de grille|^Configuration de grille/.test(error.message) ? error.message :
       "Le cycle de test n’a pas avancé. Consulte l’ordre avec le même identifiant avant toute nouvelle tentative.";
   console.error(safeMessage+code);
   process.exitCode=1;
