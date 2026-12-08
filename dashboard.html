@@ -49,7 +49,7 @@ table{border-collapse:collapse;width:100%;font-size:13px}th,td{padding:10px 8px;
 <div class="card"><div class="row between"><h2>Journal des transactions · GRID virtuelle</h2><span class="pill" id="trade-count">0 opération</span></div><div class="scroll"><table><thead><tr><th>Date et heure</th><th>Type</th><th>Prix (USDT)</th><th><span id="trade-quantity">Quantité</span></th><th>Montant (USDT)</th><th>Frais</th></tr></thead><tbody id="trades"><tr><td colspan="6" class="muted">Aucune transaction virtuelle.</td></tr></tbody></table></div></div>
 </section>
 <aside>
-<div class="card"><div class="row between"><h2>Robot GRID · Spot</h2><span class="pill" id="bot-state">ARRÊTÉ</span></div>
+<div class="card"><div class="row between"><h2>Robot GRID · Spot</h2><div class="row"><span class="pill" id="bot-state">ARRÊTÉ</span><button class="secondary" id="stop" type="button">Mettre la simulation en pause</button></div></div>
 <div class="kpis" style="margin-bottom:16px"><div><div class="small muted">USDT virtuels</div><div class="val" id="usdt">—</div></div><div><div class="small muted" id="base-asset-label">BTC virtuel</div><div class="val" id="btc">—</div></div><div><div class="small muted">Référence GRID</div><div class="val" id="reference">—</div></div><div><div class="small muted">Écart par niveau</div><div class="val" id="step">—</div></div></div>
 <div class="grid-settings">
 <div class="field"><label for="gridSymbol">Paire du robot GRID (spot simulé)</label><select id="gridSymbol"><option value="BTCUSDT">BTC/USDT</option></select></div>
@@ -63,8 +63,20 @@ table{border-collapse:collapse;width:100%;font-size:13px}th,td{padding:10px 8px;
 <div class="grid-estimate" aria-live="polite">
   <strong id="preview-title">Aperçu des réglages</strong>
   <div class="small" id="preview-budget"></div>
-  <div class="small" id="preview-result"></div>
-  <div class="small muted" id="preview-note">Simulation historique, frais inclus.</div>
+  <details>
+    <summary>Backtest de la grille Spot</summary>
+    <div class="field">
+      <label for="backtest-window">Historique à rejouer</label>
+      <select id="backtest-window">
+        <option value="0">Toutes les bougies chargées</option>
+        <option value="50">50 dernières bougies clôturées</option>
+        <option value="100">100 dernières bougies clôturées</option>
+        <option value="200">200 dernières bougies clôturées</option>
+      </select>
+    </div>
+    <div class="small" id="preview-result"></div>
+    <div class="small muted" id="preview-note"></div>
+  </details>
 </div>
 <details class="grid-advanced">
   <summary>Options avancées</summary>
@@ -78,9 +90,26 @@ table{border-collapse:collapse;width:100%;font-size:13px}th,td{padding:10px 8px;
 </details>
 </div>
 <button class="secondary" id="restore-grid" type="button" hidden>Revenir aux réglages du robot</button>
-<div class="row"><button id="start">▶ Démarrer 24 h/24</button><button class="secondary" id="stop">■ Stop</button><button class="danger" id="reset">↺ Réinitialiser</button></div><div id="grid-msg">Paramètre ton capital et clique sur Démarrer. Pour modifier une simulation déjà lancée, arrête-la puis réinitialise-la.</div>
+<div class="row"><button id="start">▶ Démarrer 24 h/24</button><button class="danger" id="reset">↺ Réinitialiser</button></div><div id="grid-msg">Paramètre ton capital et clique sur Démarrer. Pour modifier une simulation déjà lancée, arrête-la puis réinitialise-la.</div>
 </div>
-<div class="card" id="aster-connection"><div class="row between"><h2>Paramètres · Connexion Aster</h2><span class="pill" id="api-status">Non configuré</span></div>
+<div class="card" id="perpetual-backtest">
+<h2>Backtest du risque · Perpétuel Aster</h2>
+<p class="small muted">Compare une position longue de taille fixe avec et sans réserve, sur les clôtures du perpétuel affiché et du BTC Spot. Les paramètres de marge sont des hypothèses de simulation.</p>
+<form id="perpetual-risk-form">
+<div class="fields">
+<div class="field"><label for="perp-capital">Valeur initiale du BTC (USDT)</label><input id="perp-capital" type="number" min="0.01" step="0.01" value="100" required></div>
+<div class="field"><label for="perp-leverage">Levier effectif initial</label><input id="perp-leverage" type="number" min="1" max="50" value="50" required></div>
+<div class="field"><label for="perp-reserve">Réserve totale (USDT)</label><input id="perp-reserve" type="number" min="0" step="0.01" value="0" required></div>
+<div class="field"><label for="perp-tranche">Renfort par tranche (USDT)</label><input id="perp-tranche" type="number" min="0.01" step="0.01" value="10" required></div>
+<div class="field"><label for="perp-collateral">Part du BTC reconnue en marge (%)</label><input id="perp-collateral" type="number" min="0.01" max="100" step="0.01" value="95" required></div>
+<div class="field"><label for="perp-maintenance">Marge de maintenance estimée (%)</label><input id="perp-maintenance" type="number" min="0.01" max="100" step="0.01" value="0.5" required></div>
+</div>
+<button type="submit">Comparer avec et sans renfort</button>
+</form>
+<p id="perpetual-risk-result" aria-live="polite"></p>
+</div>
+<div class="card" id="aster-connection"><div class="row between"><h2>Trading réel · Connexion Aster</h2><span class="pill" id="api-status">Non configuré</span></div>
+<p class="muted small">Exécution réelle indisponible sur ce serveur. La connexion permet de tester l’accès au compte.</p>
 <p class="muted small">Enregistre tes adresses et ta nouvelle API Wallet directement ici. Les identifiants sont envoyés au serveur Railway via HTTPS puis conservés chiffrés sur son volume privé. La clé n'est jamais réaffichée.</p>
 <form id="api-form" autocomplete="off" novalidate>
 <div class="field" style="margin-bottom:12px"><label for="userAddress">Adresse publique du portefeuille principal</label><input id="userAddress" spellcheck="false" placeholder="0x… adresse du portefeuille principal" required pattern="0x[a-fA-F0-9]{40}" autocomplete="off"></div>

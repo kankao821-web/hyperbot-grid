@@ -73,11 +73,21 @@ function renderPreview() {
     const buy=config.lowerPrice==null ? engine.triggers({config,reference:anchor}).buy : config.lowerPrice;
     const next=config.lowerPrice==null ? anchor : buy+(config.upperPrice-buy)/config.levels;
     const feeRate=config.feeBps/10000;
-    const cycle=engine.budget({config})*((next/buy)*(1-feeRate)-1-feeRate);
-    e("preview-budget").textContent+=" · Achat-revente théorique "+(cycle>0?"+":"")+currency(cycle);
-    const result=engine.replay(symbol,config,candles);
-    const sign=result.pnl>0?"+":"";
-    e("preview-result").textContent=sign+currency(result.pnl)+" ("+sign+fmt(100*result.pnl/config.capital)+" %) · "+result.orders+" ordres · Frais "+currency(result.fees);
+    const cycleRate=(entry,exit)=>100*((exit/entry)*(1-feeRate)-1-feeRate)/(1+feeRate);
+    const best=cycleRate(buy,next);
+    const worst=config.lowerPrice==null ? best : cycleRate(config.upperPrice-(next-buy),config.upperPrice);
+    const pct=value=>(value>0?"+":"")+fmt(value)+" %";
+    e("preview-budget").textContent+=" · Net par achat-revente "+(worst===best ? pct(best) : pct(worst)+" à "+pct(best));
+    const requested=Number(e("backtest-window").value);
+    const history=requested>0 ? candles.slice(-requested) : candles;
+    if (history.length<2 || history.length<requested) {
+      e("preview-result").textContent="Historique insuffisant pour cette fenêtre. Réduis le nombre de bougies ou change l’unité du graphique.";
+    } else {
+      const result=engine.replay(symbol,config,history);
+      const sign=result.pnl>0?"+":"";
+      const date=candle=>new Date(candle.time*1000).toLocaleString("fr-FR");
+      e("preview-result").textContent=sign+currency(result.pnl)+" ("+pct(100*result.pnl/config.capital)+") · "+result.orders+" ordres simulés · Frais "+currency(result.fees)+" · "+history.length+" bougies · "+date(history[0])+" → "+date(history.at(-1));
+    }
   } else {
     const amount=engine.budget({config});
     let message="Vérifie le capital et les options avancées.";
@@ -276,6 +286,62 @@ e("follow-grid").onchange=()=>{const market=e("market").value;syncChartToGrid();
 
 window.addEventListener("error",ev=>{const box=e("api-message");if(box)box.textContent="Erreur JavaScript : "+String(ev.message||"inconnue")});
 window.addEventListener("unhandledrejection",ev=>{const box=e("api-message");if(box)box.textContent="Erreur de chargement : "+String(ev.reason?.message||ev.reason||"inconnue")});
+async function comparePerpetualRisk(event) {
+  event.preventDefault();
+  const output=e("perpetual-risk-result");
+  const key=chartKey(), interval=e("interval").value, symbol=e("symbol").value;
+  if (e("market").value!=="futures" || key!==renderedChartKey) {
+    output.textContent="Affiche d’abord le graphique du perpétuel à tester.";
+    return;
+  }
+  const [capital,leverage,reserve,tranche,collateralPct,maintenancePct]=[
+    "capital","leverage","reserve","tranche","collateral","maintenance",
+  ].map(name=>e("perp-"+name).valueAsNumber);
+  const fees=draftConfig().feeBps/10000;
+  if (!(fees>=0 && fees<=0.01)) {
+    output.textContent="Vérifie les frais de trading dans les options avancées.";
+    return;
+  }
+  const contracts=currentCandles.slice(0,-1);
+  output.textContent="Chargement des clôtures BTC…";
+  try {
+    const {candles}=await api("/api/candles?market=spot&symbol=BTCUSDT&interval="+interval);
+    const btcByTime=new Map(candles.slice(0,-1).map(({time,close})=>[time,close]));
+    const history=contracts.map(({time,close})=>({time,close,btc:btcByTime.get(time)}))
+      .filter(({close,btc})=>close>0&&btc>0);
+    if (history.length<2) throw Error("Historique synchronisé insuffisant.");
+    const first=history[0];
+    const collateral=collateralPct/100;
+    const quantity=capital*collateral*leverage/first.close;
+    const entryFee=quantity*first.close*fees;
+    function evaluate(limit) {
+      let used=0, minimum=Infinity;
+      for (const point of history) {
+        const pnl=quantity*(point.close-first.close)-entryFee;
+        const equity=capital*point.btc/first.btc*collateral+pnl+used;
+        const maintenance=quantity*point.close*maintenancePct/100;
+        const excess=equity-maintenance;
+        minimum=Math.min(minimum,excess);
+        if (excess<=0) return {used,minimum,breach:point.time};
+        if (excess<=maintenance && used<limit) used+=Math.min(tranche,limit-used);
+      }
+      return {used,minimum,breach:null};
+    }
+    function describe(result) {
+      const status=result.breach===null ? "seuil non franchi" :
+        "seuil franchi le "+new Date(result.breach*1000).toLocaleString("fr-FR");
+      return status+" · réserve mobilisée "+currency(result.used)+" · marge excédentaire minimale "+currency(result.minimum);
+    }
+    output.textContent=pairLabel(symbol)+" · "+history.length+" clôtures "+interval+
+      ". Sans renfort : "+describe(evaluate(0))+". Avec renfort : "+describe(evaluate(reserve))+
+      ". Modèle simplifié : frais d’entrée inclus, financement et mouvements intra-bougie exclus.";
+  } catch(error) {
+    output.textContent=error.message;
+  }
+}
+
+e("perpetual-risk-form").onsubmit=comparePerpetualRisk;
+e("backtest-window").onchange=renderPreview;
 void refreshState();
 void refreshMarket();
 void refreshChart();
