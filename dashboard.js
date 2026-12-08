@@ -299,6 +299,113 @@ async function command(which){if(which==="reset"&&lastGrid&&!lastGrid.reference)
   return;
 }const b=e(which);b.disabled=true;e("grid-msg").style.color="#9baec2";e("grid-msg").textContent="Exécution côté serveur…";try{if(which==="reset"&&!confirm("Réinitialiser la simulation et effacer son historique virtuel ?"))return;const body=which==="start"?JSON.stringify({resume:!!lastGrid?.reference,...(lastGrid?.reference?lastGrid.config:draftConfig()),symbol:lastGrid?.reference?lastGrid.symbol:e("gridSymbol").value,market:"spot",mode:"paper"}):"{}";if(which==="start"&&!lastGrid?.reference&&!window.PaperGrid?.valid(draftConfig()))throw Error("Vérifie les paramètres de la grille avant de démarrer.");await api("/api/grid/"+which,{method:"POST",body});if(which==="start"&&!lastGrid?.reference)draftDirty=false;e("grid-msg").textContent=which==="start"?"Simulation active sur Railway, indépendante de ce navigateur.":which==="stop"?"Robot virtuel arrêté.":"Simulation réinitialisée.";await refreshState()}catch(err){errorMessage(err)}finally{b.disabled=which==="start"?!!lastGrid?.running:which==="stop"?!lastGrid?.running:false}}
 e("start").onclick=()=>command("start");e("stop").onclick=()=>command("stop");e("reset").onclick=()=>command("reset");e("refresh").onclick=()=>Promise.all([refreshMarket(),refreshState(),refreshChart()]);
+let reportData=null;
+const reportDate=time=>new Date(time*1000).toLocaleString("fr-FR");
+function showBacktestReport(symbol,candles,scenarios) {
+  reportData={symbol,candles,scenarios};
+  e("backtest-scenario").replaceChildren(...scenarios.map((scenario,index)=>new Option(scenario.name,String(index))));
+  e("backtest-scenario").value=String(scenarios.length-1);
+  renderBacktestReport();
+}
+function renderBacktestReport() {
+  const {symbol,candles,scenarios}=reportData;
+  const {name,timeline,operations,pnl,fees,cycles,breach,used}=scenarios[Number(e("backtest-scenario").value)];
+  const report=e("backtest-report");
+  report.hidden=!backtestMode;
+  e("backtest-scenario-field").hidden=scenarios.length===1;
+  e("backtest-report-title").textContent=pairLabel(symbol)+" · "+name;
+  const candleAt=new Map(candles.map(candle=>[candle.time,candle]));
+  const timeIndex=new Map(timeline.map((point,index)=>[point.time,index]));
+  let peak=timeline[0].equity,drawdown=0;
+  for (const point of timeline) {
+    peak=Math.max(peak,point.equity);
+    if (peak>0) drawdown=Math.max(drawdown,(peak-point.equity)/peak);
+  }
+  const last=timeline.at(-1);
+  const buys=operations.filter(operation=>operation.side==="BUY").length;
+  const sells=operations.filter(operation=>operation.side==="SELL").length;
+  e("backtest-stats").textContent=[
+    "Résultat "+currency(pnl), "Frais "+currency(fees), buys+" achats", sells+" ventes",
+    ...(cycles==null?[]:[cycles+" cycles"]), "Baisse maximale "+fmt(drawdown*100)+" %",
+    (breach?"Valeur au seuil de liquidation ":"Valeur finale ")+currency(last.equity),
+    ...(used==null?[]:["Renforts "+currency(used)]),
+  ].join(" · ");
+  const plots=e("backtest-plots");
+  plots.replaceChildren();
+  const cursor=e("backtest-cursor");
+  cursor.max=String(timeline.length-1);
+  const cursors=[];
+  const setCursor=index=>{
+    cursor.value=String(index);
+    const point=timeline[index], candle=candleAt.get(point.time);
+    for(const line of cursors) { line.setAttribute("x1",plotX(index)); line.setAttribute("x2",plotX(index)); }
+    const trades=operations.filter(operation=>operation.time===point.time);
+    e("backtest-reading").textContent=reportDate(point.time)+" · Clôture "+currency(candle.close)+
+      " · Total "+currency(point.equity)+" · "+point.asset.toFixed(8)+" "+(scenarios.length>1?"BTC":symbol.replace(/USDT$/,""))+
+      " · Réserve disponible "+currency(point.cash)+" · "+trades.length+" événement(s)";
+  };
+  function plotX(index){return 12+index*776/Math.max(1,timeline.length-1)}
+  function plot(title,values,color,markTrades=false) {
+    const figure=document.createElement("figure"), label=document.createElement("figcaption");
+    label.textContent=title;
+    const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
+    svg.setAttribute("viewBox","0 0 800 125");
+    svg.setAttribute("aria-label",title);
+    const min=Math.min(...values),max=Math.max(...values);
+    const y=value=>110-(value-min)*95/(max-min||1);
+    function shape(tag,attributes) {
+      const node=document.createElementNS(svg.namespaceURI,tag);
+      for(const [key,value] of Object.entries(attributes)) node.setAttribute(key,value);
+      svg.append(node);
+      return node;
+    }
+    shape("polyline",{points:values.map((v,i)=>plotX(i)+","+y(v)).join(" "),fill:"none",stroke:color,"stroke-width":2});
+    cursors.push(shape("line",{y1:8,y2:117,stroke:"#a5b4c7","stroke-dasharray":"4 4"}));
+    if(markTrades) operations.forEach(operation=>{
+      const index=timeIndex.get(operation.time);
+      if(index===undefined || !["BUY","SELL"].includes(operation.side)) return;
+      const buy=operation.side==="BUY";
+      const x=plotX(index),base=y(values[index]), offset=buy?7:-7;
+      const mark=shape("circle",{cx:x,cy:base+offset,r:3.5,fill:buy?"#45dbb1":"#f47787"});
+      const tip=document.createElementNS(svg.namespaceURI,"title");
+      tip.textContent=(buy?"Achat":"Vente")+" · "+reportDate(operation.time)+" · "+currency(operation.price);
+      mark.append(tip);
+    });
+    svg.addEventListener("pointermove",event=>{
+      const rect=svg.getBoundingClientRect();
+      const position=(event.clientX-rect.left)/rect.width;
+      setCursor(Math.min(timeline.length-1,Math.max(0,Math.round((position*800-12)*(timeline.length-1)/776))));
+    });
+    figure.append(label,svg);
+    plots.append(figure);
+  }
+  plot("Prix · achats en vert, ventes en rouge",timeline.map(point=>candleAt.get(point.time).close),"#94a3b8",true);
+  plot(scenarios.length>1?"Quantité de BTC détenue":"Quantité de "+symbol.replace(/USDT$/,""),timeline.map(point=>point.asset),"#e8bf74");
+  if (last.assetValue!=null) plot("Valeur du BTC détenu (USDT)",timeline.map(point=>point.assetValue),"#ce9bf2");
+  plot("Réserve totale valorisée (USDT)",timeline.map(point=>point.equity),"#45dbb1");
+  plot("Réserve USDT disponible",timeline.map(point=>point.cash),"#7e9efe");
+  const rows=operations.map(operation=>{
+    const row=document.createElement("tr"),cell=document.createElement("td"),jump=document.createElement("button");
+    jump.type="button";
+    jump.textContent=reportDate(operation.time);
+    jump.onclick=()=>setCursor(timeIndex.get(operation.time));
+    cell.append(jump);
+    row.append(cell);
+    for(const value of [({BUY:"Achat",SELL:"Vente",BTC:"Achat BTC",TOPUP:"Renfort",GRID:"Nouvelle grille"})[operation.side],
+      operation.price==null?"—":currency(operation.price),operation.qty==null?"—":fmt(operation.qty,8),
+      operation.fee==null?"—":currency(operation.fee),operation.grid??"—"]) {
+      const td=document.createElement("td");
+      td.textContent=value;
+      row.append(td);
+    }
+    return row;
+  });
+  e("backtest-operations").replaceChildren(...rows);
+  cursor.oninput=()=>setCursor(Number(cursor.value));
+  setCursor(timeline.length-1);
+}
+e("backtest-scenario").onchange=renderBacktestReport;
+
 const dayMillis=86400000;
 function setBacktestDates(preset) {
   const end=new Date(Math.floor(Date.now()/dayMillis)*dayMillis);
@@ -349,6 +456,7 @@ e("run-spot-backtest").onclick=async()=>{
     const period=backtestPeriod();
     const candles=await datedCandles("spot",symbol,period);
     const result=engine.replay(symbol,config,candles);
+    showBacktestReport(symbol,candles,[{name:"Spot",...result}]);
     output.textContent=pairLabel(symbol)+" · "+candles.length+" bougies "+period.interval+" · "+currency(result.pnl)+
       " ("+fmt(result.pnl/config.capital*100)+" %) · "+result.orders+" ordres · Frais "+currency(result.fees);
   } catch(error) {
@@ -360,6 +468,7 @@ let backtestMode=false;
 function setWorkspaceMode(backtest) {
   backtestMode=backtest;
   e("backtest-period").hidden=!backtest;
+  e("backtest-report").hidden=!backtest||!reportData;
   if (backtest && !e("period-start").value) setBacktestDates("days");
   e("mode-trading").ariaPressed=String(!backtest);
   e("mode-trading").className=backtest?"secondary":"";
@@ -514,13 +623,14 @@ async function comparePerpetualRisk(event) {
     const share=e("reinvest-share").valueAsNumber/100;
     const extraBudget=e("reinvest-budget").valueAsNumber;
     const maxGrids=e("reinvest-max").valueAsNumber;
-    function evaluate(limit, period=history, settings={lowerPrice:floor,upperPrice:ceiling,levels}, compound=false) {
+    function evaluate(limit, period=history, settings={lowerPrice:floor,upperPrice:ceiling,levels}, compound=false, record=false) {
       const first=period[0];
       const spacing=(settings.upperPrice-settings.lowerPrice)/settings.levels;
       const entries=Array.from({length:settings.levels},(_,index)=>settings.lowerPrice+index*spacing);
       const grids=[{budget:capital*collateral,lots:new Map()}];
       let used=0, minimum=Infinity, realized=0, cycles=0, paid=0, btcAdded=0, reinvested=0;
-      const launches=[];
+      const launches=[],operations=[];
+      const timeline=[{time:first.time,equity:capital+limit,asset:capital/first.btc,assetValue:capital,cash:limit}];
       for (let index=1;index<period.length;index++) {
         const point=period[index], previous=period[index-1].close;
         let exposure=0, unrealized=0;
@@ -530,6 +640,7 @@ async function comparePerpetualRisk(event) {
               realized+=lot.quantity*(point.close-lot.price);
               paid+=lot.quantity*point.close*fees;
               cycles++;
+              if(record) operations.push({time:point.time,side:"SELL",price:point.close,qty:lot.quantity,fee:lot.quantity*point.close*fees,grid:grids.indexOf(grid)+1});
               grid.lots.delete(level);
             } else {
               exposure+=lot.quantity*point.close;
@@ -541,16 +652,25 @@ async function comparePerpetualRisk(event) {
         const maintenance=exposure*maintenancePct/100;
         const excess=equity-maintenance;
         minimum=Math.min(minimum,excess);
-        if (exposure>0 && excess<=0) return {used,minimum,breach:point.time,cycles,net:realized+unrealized-paid,btcAdded,reinvested,launches};
+        const snapshot=()=>({
+          time:point.time,asset:capital/first.btc+btcAdded,assetValue:(capital/first.btc+btcAdded)*point.btc,cash:limit-used,
+          equity:(capital/first.btc+btcAdded)*point.btc+realized+unrealized-paid-reinvested+limit,
+        });
+        if (exposure>0 && excess<=0) {
+          if(record) timeline.push(snapshot());
+          return {used,minimum,breach:point.time,cycles,net:realized+unrealized-paid,btcAdded,reinvested,launches,timeline,operations,fees:paid+reinvested*fees};
+        }
         if (exposure>0 && excess<=maintenance && used<limit) {
           const topUp=Math.min(tranche,limit-used);
           used+=topUp;
+          if(record) operations.push({time:point.time,side:"TOPUP",qty:topUp});
           equity+=topUp;
         }
         if (compound) {
           const spend=Math.min(share*(realized-paid)-reinvested,equity-exposure/leverage-maintenance);
           if (spend>0) {
             btcAdded+=spend*(1-fees)/point.btc;
+            if(record) operations.push({time:point.time,side:"BTC",price:point.btc,qty:spend*(1-fees)/point.btc,fee:spend*fees});
             reinvested+=spend;
             equity-=spend*(1-(1-fees)*collateral);
           }
@@ -559,9 +679,13 @@ async function comparePerpetualRisk(event) {
               equity-exposure/leverage-maintenance>=extraBudget && excess>maintenance) {
             grids.push({budget:extraBudget,lots:new Map()});
             launches.push(point.time);
+            if(record) operations.push({time:point.time,side:"GRID",grid:grids.length});
           }
         }
-        if (exposure>0 && excess<=maintenance) continue;
+        if (exposure>0 && excess<=maintenance) {
+          if(record) timeline.push(snapshot());
+          continue;
+        }
         for (const grid of grids) {
           const notional=grid.budget*leverage/settings.levels;
           const fee=notional*fees;
@@ -569,17 +693,19 @@ async function comparePerpetualRisk(event) {
             if (!grid.lots.has(level) && previous>entries[level] && point.close<=entries[level] &&
                 (exposure+notional)/leverage+fee<=equity) {
               grid.lots.set(level,{quantity:notional/point.close,price:point.close});
+              if(record) operations.push({time:point.time,side:"BUY",price:point.close,qty:notional/point.close,fee,grid:grids.indexOf(grid)+1});
               exposure+=notional;
               paid+=fee;
               equity-=fee;
             }
           }
         }
+        if(record) timeline.push(snapshot());
       }
       const last=period.at(-1).close;
       const openPnl=grids.reduce((sum,grid)=>sum+[...grid.lots.values()].reduce(
         (pnl,lot)=>pnl+lot.quantity*(last-lot.price),0),0);
-      return {used,minimum,breach:null,cycles,net:realized+openPnl-paid,btcAdded,reinvested,launches};
+      return {used,minimum,breach:null,cycles,net:realized+openPnl-paid,btcAdded,reinvested,launches,timeline,operations,fees:paid+reinvested*fees};
     }
     if (optimize) {
       const best=selectHistoricalGrid(history,history.at(Math.floor(history.length*0.7)-1)?.close,(candidate,period)=>{
@@ -602,9 +728,13 @@ async function comparePerpetualRisk(event) {
         "seuil franchi le "+new Date(result.breach*1000).toLocaleString("fr-FR");
       return result.cycles+" cycles · PnL grille "+currency(result.net)+" · "+status+" · réserve mobilisée "+currency(result.used)+" · marge excédentaire minimale "+currency(result.minimum);
     }
-    const without=evaluate(0);
-    const withReserve=evaluate(reserve);
-    const compound=reinvest?evaluate(reserve,history,undefined,true):null;
+    const without=evaluate(0,history,undefined,false,true);
+    const withReserve=evaluate(reserve,history,undefined,false,true);
+    const compound=reinvest?evaluate(reserve,history,undefined,true,true):null;
+    const scenarios=[[without,"Sans renfort"],[withReserve,"Avec renfort"],...(compound?[[compound,"Réinvestissement BTC"]]:[])];
+    showBacktestReport(symbol,history,scenarios.map(([result,name])=>({
+      name,...result,pnl:result.timeline.at(-1).equity-result.timeline[0].equity,
+    })));
     const reinvestment=compound ? " Réinvestissement : "+describe(compound)+" · "+compound.btcAdded.toFixed(8)+
       " BTC achetés ("+currency(compound.reinvested)+") · "+(1+compound.launches.length)+" grilles simulées."+
       compound.launches.map((time,index)=>" Grille "+(index+2)+" : "+new Date(time*1000).toLocaleDateString("fr-FR")+".").join("") : "";

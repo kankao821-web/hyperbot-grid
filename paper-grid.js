@@ -36,14 +36,19 @@ function nav(s){return s.usdt+s.btc*s.lastPrice}
 function replay(symbol, config, candles) {
   if (!valid(config) || !candles.length) return null;
   const state = initialize(symbol, config, candles[0].close);
-  for (const {close} of candles.slice(1)) {
+  const operations=state.trades.map(trade=>({...trade,time:candles[0].time}));
+  const timeline=[{time:candles[0].time,equity:nav(state),asset:state.btc,cash:state.usdt}];
+  for (const {time,close} of candles.slice(1)) {
     state.lastPrice = close;
-    step(state, close);
+    if (step(state, close)) operations.push({...state.trades.at(-1),time});
+    timeline.push({time,equity:nav(state),asset:state.btc,cash:state.usdt});
   }
   return {
     pnl: nav(state) - config.capital,
-    orders: state.trades.length,
-    fees: state.trades.reduce((sum, trade) => sum + trade.fee, 0),
+    orders: operations.length,
+    fees: operations.reduce((sum, trade) => sum + trade.fee, 0),
+    operations,
+    timeline,
   };
 }
 const engine = {valid,validGeometry,budget,fill,step,initialize,nav,triggers,replay};
