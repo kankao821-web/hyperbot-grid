@@ -107,6 +107,33 @@ function btcMarginBlockers(mode,exchangeInfo) {
   return blockers;
 }
 
+function futuresWalletBlockers({balances,positions,orders,positionMode,btcPrice,symbol}) {
+  const blockers=[];
+  if (positionMode?.dualSidePosition!==false) blockers.push("Le mode Futures à sens unique n’est pas confirmé.");
+  const target=positions.filter(row=>row.symbol===symbol && row.positionSide==="BOTH");
+  if (target.length!==1 || Number(target[0].leverage)!==1) blockers.push("Le levier ×1 du contrat HYPE/USDT n’est pas confirmé.");
+  if (positions.some(row=>!Number.isFinite(Number(row.positionAmt)) || Number(row.positionAmt)!==0)) {
+    blockers.push("Le portefeuille Futures contient déjà une position ou un statut de position indéterminé.");
+  }
+  if (orders.length) blockers.push("Le portefeuille Futures contient déjà des ordres ouverts.");
+  let gross=0;
+  let unvalued=false;
+  for (const row of balances) {
+    const balance=Number(row.balance);
+    if (!Number.isFinite(balance) || balance<0) {
+      unvalued=true;
+      continue;
+    }
+    if (!balance) continue;
+    if (row.asset==="USDT") gross+=balance;
+    else if (row.asset==="BTC") gross+=balance*btcPrice;
+    else unvalued=true;
+  }
+  if (unvalued) blockers.push("Le portefeuille comporte un solde non valorisé ou débiteur. Le plafond de 20 USDT ne peut pas être contrôlé.");
+  else if (gross>20+1e-9) blockers.push("La valeur du portefeuille Futures dépasse le plafond global de 20 USDT.");
+  return blockers;
+}
+
 async function futuresPreflight(req,res) {
   const draft=await body(req);
   const {symbol}=draft;
@@ -120,22 +147,24 @@ async function futuresPreflight(req,res) {
   }
   const credentials=readCredentials();
   if (!credentials) return json(res,400,{error:"Aucune API Wallet enregistrée."});
-  const [balances,positions,orders,quote,markQuote,marginMode,exchangeInfo]=await Promise.all([
+  const [balances,positions,orders,quote,markQuote,marginMode,exchangeInfo,account]=await Promise.all([
     signedGet("futures","balance",credentials),
-    signedGet("futures","positionRisk",credentials,{symbol}),
-    signedGet("futures","openOrders",credentials,{symbol}),
+    signedGet("futures","positionRisk",credentials),
+    signedGet("futures","openOrders",credentials),
     upstream("spot","ticker/price","?symbol=BTCUSDT"),
     upstream("futures","premiumIndex","?symbol=HYPEUSDT"),
     signedGet("futures","multiAssetsMargin",credentials),
     upstream("futures","exchangeInfo"),
+    signedGet("futures","account",credentials),
   ]);
   if (![balances,positions,orders].every(Array.isArray)) throw Error("Réponse du compte Aster incomplète.");
   const price=Number(quote.json?.price);
   if (!(price>0 && Number.isFinite(price))) throw Error("Cours BTC indisponible.");
   const [btc,usdt]=["BTC","USDT"].map(asset=>Number(balances.find(row=>row.asset===asset)?.availableBalance ?? 0));
-  const blockers=btcMarginBlockers(marginMode,exchangeInfo.json);
-  if (positions.some(row=>row.symbol===symbol && Number(row.positionAmt)!==0)) blockers.push("Une position HYPE/USDT est déjà ouverte.");
-  if (orders.length) blockers.push("Des ordres HYPE/USDT sont déjà ouverts.");
+  const blockers=[
+    ...btcMarginBlockers(marginMode,exchangeInfo.json),
+    ...futuresWalletBlockers({balances,positions,orders,positionMode:account,btcPrice:price,symbol}),
+  ];
   if (!(btc*price+1e-9>=btcCollateral)) blockers.push("BTC disponible dans le portefeuille Futures insuffisant à la valeur de marché.");
   if (!(usdt>=reserve)) blockers.push("USDT disponibles dans le portefeuille Futures insuffisants pour la réserve.");
   if (!catalog.futures.some(pair=>pair.symbol===symbol)) await refreshCatalog();
