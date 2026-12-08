@@ -312,7 +312,12 @@ async function command(which){if(which==="reset"&&lastGrid&&!lastGrid.reference)
   return;
 }const b=e(which);b.disabled=true;e("grid-msg").style.color="#9baec2";e("grid-msg").textContent="Exécution côté serveur…";try{if(which==="reset"&&!confirm("Réinitialiser la simulation et effacer son historique virtuel ?"))return;const body=which==="start"?JSON.stringify({resume:!!lastGrid?.reference,...(lastGrid?.reference?lastGrid.config:draftConfig()),symbol:lastGrid?.reference?lastGrid.symbol:e("gridSymbol").value,market:"spot",mode:"paper"}):"{}";if(which==="start"&&!lastGrid?.reference&&!window.PaperGrid?.valid(draftConfig()))throw Error("Vérifie les paramètres de la grille avant de démarrer.");await api("/api/grid/"+which,{method:"POST",body});if(which==="start"&&!lastGrid?.reference)draftDirty=false;e("grid-msg").textContent=which==="start"?"Simulation active sur Railway, indépendante de ce navigateur.":which==="stop"?"Robot virtuel arrêté.":"Simulation réinitialisée.";await refreshState()}catch(err){errorMessage(err)}finally{b.disabled=which==="start"?!!lastGrid?.running:which==="stop"?!lastGrid?.running:false}}
 e("start").onclick=()=>command("start");e("stop").onclick=()=>command("stop");e("reset").onclick=()=>command("reset");e("refresh").onclick=()=>Promise.all([refreshMarket(),refreshState(),refreshChart()]);
-let reportData=null,chartMarkers=null,renderedChartIdentity=null;
+let reportData=null,chartMarkers=null,renderedChartIdentity=null,replayTimer=null;
+function pauseBacktestReplay() {
+  clearInterval(replayTimer);
+  replayTimer=null;
+  e("backtest-play").textContent="Rejouer le test";
+}
 function chartIdentity() {
   const key=chartKey();
   return backtestMode ? [key,e("gridSymbol").value,e("period-start").value,e("period-end").value].join("|") : key;
@@ -350,6 +355,7 @@ function showBacktestReport(symbol,candles,scenarios) {
   void refreshChart();
 }
 function renderBacktestReport() {
+  pauseBacktestReplay();
   const {symbol,candles,scenarios}=reportData;
   const {name,timeline,operations,pnl,fees,cycles,breach,used}=scenarios[Number(e("backtest-scenario").value)];
   const report=e("backtest-report");
@@ -403,6 +409,10 @@ function renderBacktestReport() {
   const setCursor=index=>{
     cursor.value=String(index);
     const point=timeline[index], candle=candleAt.get(point.time);
+    updateBotRows(selected,point.time,candle.close);
+    if (replayTimer!==null && renderedChartIdentity===reportData.identity && series) {
+      chart?.setCrosshairPosition?.(candle.close,point.time,series);
+    }
     for(const update of cursors) update(index);
     const trades=operations.filter(operation=>operation.time===point.time);
     e("backtest-reading").textContent=reportDate(point.time)+" · Clôture "+currency(candle.close)+
@@ -502,7 +512,20 @@ function renderBacktestReport() {
   }
   e("operation-filter").onchange=filterOperations;
   filterOperations();
-  cursor.oninput=()=>setCursor(Number(cursor.value));
+  cursor.oninput=()=>{pauseBacktestReplay();setCursor(Number(cursor.value));};
+  e("backtest-play").onclick=()=>{
+    if(replayTimer!==null) { pauseBacktestReplay(); return; }
+    let index=0;
+    setCursor(index);
+    e("backtest-play").textContent="Pause";
+    replayTimer=setInterval(()=>{
+      if (!backtestMode || e("backtest-report").hidden || index>=timeline.length-1) {
+        pauseBacktestReplay();
+        return;
+      }
+      setCursor(++index);
+    },Math.max(30,12000/Math.max(1,timeline.length-1)));
+  };
   setCursor(timeline.length-1);
 }
 function renderBotSummary(scenario,scenarios) {
@@ -520,15 +543,6 @@ function renderBotSummary(scenario,scenarios) {
   e("backtest-bots-launched").textContent=String(bots.length);
   e("backtest-bots-executed").textContent=String(bots.filter(bot=>bot.buys+bot.sells>0).length);
   e("backtest-bots-compounded").textContent=String(launches.length);
-  e("backtest-bots-table").replaceChildren(...bots.map(bot=>{
-    const row=document.createElement("tr");
-    for (const value of [bot.number,reportDate(bot.time),bot.buys,bot.sells]) {
-      const cell=document.createElement("td");
-      cell.textContent=String(value);
-      row.append(cell);
-    }
-    return row;
-  }));
   const baseline=scenarios.find(item=>item.name==="Avec renfort");
   const samePeriod=baseline && !baseline.breach && !scenario.breach &&
     baseline.timeline.at(-1).time===timeline.at(-1).time;
@@ -538,6 +552,43 @@ function renderBotSummary(scenario,scenarios) {
     "Autocapitalisation inactive dans ce scénario." :
     !btcAdded ? "Autocapitalisation activée · aucun achat BTC exécuté." :
     btcAdded.toFixed(8)+" BTC rachetés · "+launches.length+" bot(s) financé(s) par les gains"+difference;
+}
+function updateBotRows(scenario,time,markPrice) {
+  if (!Array.isArray(scenario.launches)) return;
+  const bots=[scenario.timeline[0].time,...scenario.launches].filter(opened=>opened<=time)
+    .map((opened,index)=>({number:index+1,opened,buys:0,sells:0,quantity:0,cashFlow:0,realized:0}));
+  for (const trade of scenario.operations) {
+    if (trade.time>time) break;
+    const bot=bots[trade.grid-1];
+    if (!bot || !["BUY","SELL"].includes(trade.side)) continue;
+    const buy=trade.side==="BUY";
+    if (buy) bot.buys++;
+    else {
+      bot.sells++;
+      bot.realized+=trade.realizedNet;
+    }
+    const change=trade.qty*(buy?1:-1);
+    bot.quantity+=change;
+    bot.cashFlow-=change*trade.price+trade.fee;
+  }
+  e("backtest-replay-date").textContent=reportDate(time);
+  e("backtest-bots-table").replaceChildren(...bots.map(bot=>{
+    const row=document.createElement("tr");
+    const status=scenario.breach!=null&&time>=scenario.breach?"Seuil atteint":
+      bot.buys===0?"En attente":bot.quantity>1e-10?"Position ouverte":"En grille";
+    for (const value of [
+      "Bot "+bot.number+(bot.number>1?" · BTC réinvesti":""),reportDate(bot.opened),
+      currency(bot.number===1?scenario.initialBudget:scenario.extraBudget),bot.buys,bot.sells,
+      fmt(Math.max(0,bot.quantity),6),currency(bot.realized),
+      currency(bot.cashFlow+bot.quantity*markPrice-bot.realized),
+      currency(bot.cashFlow+bot.quantity*markPrice),status,
+    ]) {
+      const cell=document.createElement("td");
+      cell.textContent=String(value);
+      row.append(cell);
+    }
+    return row;
+  }));
 }
 e("backtest-scenario").onchange=renderBacktestReport;
 
@@ -604,6 +655,7 @@ e("run-spot-backtest").onclick=async()=>{
 
 let backtestMode=false;
 function setWorkspaceMode(backtest) {
+  pauseBacktestReplay();
   backtestMode=backtest;
   e("backtest-period").hidden=!backtest;
   e("backtest-report").hidden=!backtest||!reportData;
@@ -781,7 +833,7 @@ async function comparePerpetualRisk(event) {
               realized+=lot.quantity*(point.close-lot.price);
               paid+=lot.quantity*point.close*fees;
               cycles++;
-              if(record) operations.push({time:point.time,side:"SELL",price:point.close,qty:lot.quantity,fee:lot.quantity*point.close*fees,grid:grids.indexOf(grid)+1});
+              if(record) operations.push({time:point.time,side:"SELL",price:point.close,qty:lot.quantity,fee:lot.quantity*point.close*fees,realizedNet:lot.quantity*(point.close-lot.price-(point.close+lot.price)*fees),grid:grids.indexOf(grid)+1});
               grid.lots.delete(level);
             } else {
               exposure+=lot.quantity*point.close;
@@ -877,7 +929,7 @@ async function comparePerpetualRisk(event) {
     const compound=reinvest?evaluate(reserve,history,undefined,true,true):null;
     const scenarios=[[without,"Sans renfort"],[withReserve,"Avec renfort"],...(compound?[[compound,"Réinvestissement BTC"]]:[])];
     showBacktestReport(symbol,history,scenarios.map(([result,name])=>({
-      name,...result,compoundEnabled:result===compound,pnl:result.timeline.at(-1).equity-result.timeline[0].equity,
+      name,...result,initialBudget:capital*collateral,extraBudget,compoundEnabled:result===compound,pnl:result.timeline.at(-1).equity-result.timeline[0].equity,
     })));
     const reinvestment=compound ? " Réinvestissement : "+describe(compound)+" · "+compound.btcAdded.toFixed(8)+
       " BTC achetés ("+currency(compound.reinvested)+") · "+(1+compound.launches.length)+" grilles simulées."+
