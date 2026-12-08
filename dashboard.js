@@ -297,9 +297,68 @@ async function command(which){if(which==="reset"&&lastGrid&&!lastGrid.reference)
   return;
 }const b=e(which);b.disabled=true;e("grid-msg").style.color="#9baec2";e("grid-msg").textContent="Exécution côté serveur…";try{if(which==="reset"&&!confirm("Réinitialiser la simulation et effacer son historique virtuel ?"))return;const body=which==="start"?JSON.stringify({resume:!!lastGrid?.reference,...(lastGrid?.reference?lastGrid.config:draftConfig()),symbol:lastGrid?.reference?lastGrid.symbol:e("gridSymbol").value,market:"spot",mode:"paper"}):"{}";if(which==="start"&&!lastGrid?.reference&&!window.PaperGrid?.valid(draftConfig()))throw Error("Vérifie les paramètres de la grille avant de démarrer.");await api("/api/grid/"+which,{method:"POST",body});if(which==="start"&&!lastGrid?.reference)draftDirty=false;e("grid-msg").textContent=which==="start"?"Simulation active sur Railway, indépendante de ce navigateur.":which==="stop"?"Robot virtuel arrêté.":"Simulation réinitialisée.";await refreshState()}catch(err){errorMessage(err)}finally{b.disabled=which==="start"?!!lastGrid?.running:which==="stop"?!lastGrid?.running:false}}
 e("start").onclick=()=>command("start");e("stop").onclick=()=>command("stop");e("reset").onclick=()=>command("reset");e("refresh").onclick=()=>Promise.all([refreshMarket(),refreshState(),refreshChart()]);
+const dayMillis=86400000;
+function setBacktestDates(preset) {
+  const end=new Date(Math.floor(Date.now()/dayMillis)*dayMillis);
+  const start=new Date(end);
+  if (preset==="days") start.setUTCDate(start.getUTCDate()-15);
+  else {
+    start.setUTCDate(1);
+    start.setUTCMonth(start.getUTCMonth()-(preset==="month"?1:12));
+    const lastDay=new Date(Date.UTC(start.getUTCFullYear(),start.getUTCMonth()+1,0)).getUTCDate();
+    start.setUTCDate(Math.min(end.getUTCDate(),lastDay));
+  }
+  e("period-start").value=start.toISOString().slice(0,10);
+  e("period-end").value=new Date(end-dayMillis).toISOString().slice(0,10);
+}
+e("period-15").onclick=()=>setBacktestDates("days");
+e("period-month").onclick=()=>setBacktestDates("month");
+e("period-year").onclick=()=>setBacktestDates("year");
+
+function backtestPeriod() {
+  const start=Date.parse(e("period-start").value), end=Date.parse(e("period-end").value)+dayMillis;
+  const days=(end-start)/dayMillis;
+  if (!(days>=1 && days<=366 && end<=Date.now())) {
+    throw Error("Choisis jusqu’à 366 jours complets, avec une date de fin au plus tard hier.");
+  }
+  const interval=days<=15?"1h":days<=80?"4h":"1d";
+  return {interval,start,end,step:{"1h":3600000,"4h":14400000,"1d":dayMillis}[interval]};
+}
+
+async function datedCandles(market,symbol,period) {
+  const {interval,start,end,step}=period;
+  const query=new URLSearchParams({market,symbol,interval,startTime:start,endTime:end});
+  const data=await api("/api/candles?"+query);
+  const candles=data.candles.filter(({time,close})=>time*1000>=start && time*1000<end && close>0);
+  if (candles.length!==(end-start)/step || candles.some(({time},index)=>time*1000!==start+index*step)) {
+    throw Error("Historique Aster incomplet pour cette période ("+symbol+"). Sélectionne des dates plus récentes.");
+  }
+  return candles;
+}
+
+e("run-spot-backtest").onclick=async()=>{
+  const output=e("dated-spot-result"), button=e("run-spot-backtest");
+  const config=draftConfig(), symbol=e("gridSymbol").value;
+  const engine=window.PaperGrid;
+  if (!engine.valid(config)) { output.textContent="Vérifie les paramètres de grille et le capital disponible par ordre."; return; }
+  button.disabled=true;
+  output.textContent="Chargement de l’historique Spot…";
+  try {
+    const period=backtestPeriod();
+    const candles=await datedCandles("spot",symbol,period);
+    const result=engine.replay(symbol,config,candles);
+    output.textContent=pairLabel(symbol)+" · "+candles.length+" bougies "+period.interval+" · "+currency(result.pnl)+
+      " ("+fmt(result.pnl/config.capital*100)+" %) · "+result.orders+" ordres · Frais "+currency(result.fees);
+  } catch(error) {
+    output.textContent=error.message;
+  } finally { button.disabled=false; }
+};
+
 let backtestMode=false;
 function setWorkspaceMode(backtest) {
   backtestMode=backtest;
+  e("backtest-period").hidden=!backtest;
+  if (backtest && !e("period-start").value) setBacktestDates("days");
   e("mode-trading").ariaPressed=String(!backtest);
   e("mode-trading").className=backtest?"secondary":"";
   e("mode-backtest").ariaPressed=String(backtest);
@@ -436,14 +495,14 @@ async function comparePerpetualRisk(event) {
   button.disabled=autoButton.disabled=true;
   output.textContent="Chargement des historiques Futures et BTC Spot…";
   try {
-    const [contract,btc]=await Promise.all([
-      api("/api/candles?market=futures&symbol="+encodeURIComponent(symbol)+"&interval="+interval),
-      api("/api/candles?market=spot&symbol=BTCUSDT&interval="+interval),
-    ]);
+    const period=initialMode?backtestPeriod():null;
+    const getCandles=async(market,pair)=>period?datedCandles(market,pair,period):
+      (await api("/api/candles?market="+market+"&symbol="+encodeURIComponent(pair)+"&interval="+interval)).candles.slice(0,-1);
+    const [contract,btc]=await Promise.all([getCandles("futures",symbol),getCandles("spot","BTCUSDT")]);
     if (initialMode!==backtestMode) return;
     if (key!==chartKey()) { output.textContent="La paire ou l’intervalle a changé. Relance le backtest."; return; }
-    const btcByTime=new Map(btc.candles.slice(0,-1).map(({time,close})=>[time,close]));
-    const history=contract.candles.slice(0,-1).map(({time,close})=>({time,close,btc:btcByTime.get(time)}))
+    const btcByTime=new Map(btc.map(({time,close})=>[time,close]));
+    const history=contract.map(({time,close})=>({time,close,btc:btcByTime.get(time)}))
       .filter(({close,btc})=>close>0&&btc>0);
     if (history.length<2) throw Error("Historique synchronisé insuffisant. Essaie une autre unité graphique.");
     const collateral=collateralPct/100;
@@ -517,7 +576,7 @@ async function comparePerpetualRisk(event) {
         "seuil franchi le "+new Date(result.breach*1000).toLocaleString("fr-FR");
       return result.cycles+" cycles · PnL grille "+currency(result.net)+" · "+status+" · réserve mobilisée "+currency(result.used)+" · marge excédentaire minimale "+currency(result.minimum);
     }
-    output.textContent=pairLabel(symbol)+" · "+history.length+" clôtures "+interval+
+    output.textContent=pairLabel(symbol)+" · "+history.length+" clôtures "+(period?.interval||interval)+
       ". Sans renfort : "+describe(evaluate(0))+". Avec renfort : "+describe(evaluate(reserve))+
       ". Frais de trading inclus. Financement et mouvements intra-bougie exclus.";
   } catch(error) {
