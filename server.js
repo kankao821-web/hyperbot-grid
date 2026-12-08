@@ -275,9 +275,31 @@ async function reportDedicatedAccountStatus() {
     else {
       status="matched_read_failed";
       const balance=await signedGet("futures","balance",credentials);
-      if (Array.isArray(balance)) status="matched_read_verified";
+      if (Array.isArray(balance)) {
+        status="matched_read_verified";
+        const [mode,positionMode,positions,orders,metadata,quote]=await Promise.all([
+          signedGet("futures","multiAssetsMargin",credentials),
+          signedGet("futures","positionSide/dual",credentials),
+          signedGet("futures","positionRisk",credentials),
+          signedGet("futures","openOrders",credentials),
+          upstream("futures","exchangeInfo"),
+          upstream("spot","ticker/price","?symbol=BTCUSDT"),
+        ]);
+        const btcPrice=Number(quote.json?.price);
+        if (!Array.isArray(positions) || !Array.isArray(orders) || !(btcPrice>0 && Number.isFinite(btcPrice))) {
+          console.info("Aster pilot checks: données insuffisantes.");
+        } else {
+          const blockers=[
+            ...btcMarginBlockers(mode,metadata.json),
+            ...futuresWalletBlockers({balances:balance,positions,orders,positionMode,btcPrice,symbol:"HYPEUSDT"}),
+          ];
+          console.info("Aster pilot checks:",blockers.length?blockers.join(" | "):"contrôles en lecture seule réussis");
+        }
+      }
     }
-  } catch {}
+  } catch {
+    console.info("Aster pilot checks: au moins une lecture Aster a échoué.");
+  }
   console.info("Aster dedicated account status:",status);
 }
 
