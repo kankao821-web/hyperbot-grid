@@ -175,7 +175,7 @@ function syncChartToGrid() {
     e("market").value = "spot";
     selectPair(e("symbol"), lastGrid?.reference && !draftDirty ? lastGrid.symbol : e("gridSymbol").value || "BTCUSDT");
   }
-  if (chartKey() !== before) refreshSelection();
+  if (chartKey() !== before) { updateGridPanel(); refreshSelection(); }
   drawGridLines();
 }
 
@@ -283,7 +283,12 @@ async function command(which){if(which==="reset"&&lastGrid&&!lastGrid.reference)
   return;
 }const b=e(which);b.disabled=true;e("grid-msg").style.color="#9baec2";e("grid-msg").textContent="Exécution côté serveur…";try{if(which==="reset"&&!confirm("Réinitialiser la simulation et effacer son historique virtuel ?"))return;const body=which==="start"?JSON.stringify({resume:!!lastGrid?.reference,...(lastGrid?.reference?lastGrid.config:draftConfig()),symbol:lastGrid?.reference?lastGrid.symbol:e("gridSymbol").value,market:"spot",mode:"paper"}):"{}";if(which==="start"&&!lastGrid?.reference&&!window.PaperGrid?.valid(draftConfig()))throw Error("Vérifie les paramètres de la grille avant de démarrer.");await api("/api/grid/"+which,{method:"POST",body});if(which==="start"&&!lastGrid?.reference)draftDirty=false;e("grid-msg").textContent=which==="start"?"Simulation active sur Railway, indépendante de ce navigateur.":which==="stop"?"Robot virtuel arrêté.":"Simulation réinitialisée.";await refreshState()}catch(err){errorMessage(err)}finally{b.disabled=which==="start"?!!lastGrid?.running:which==="stop"?!lastGrid?.running:false}}
 e("start").onclick=()=>command("start");e("stop").onclick=()=>command("stop");e("reset").onclick=()=>command("reset");e("refresh").onclick=()=>Promise.all([refreshMarket(),refreshState(),refreshChart()]);
-e("market").onchange=()=>{pendingAutoFill=null;e("follow-grid").checked=false;refreshSelection();drawGridLines();void loadSymbols()};
+function updateGridPanel() {
+  const futures=e("market").value==="futures";
+  e("spot-grid-panel").hidden=futures;
+  e("perpetual-backtest").hidden=!futures;
+}
+e("market").onchange=()=>{updateGridPanel();pendingAutoFill=null;e("follow-grid").checked=false;refreshSelection();drawGridLines();void loadSymbols()};
 e("pair-search").oninput=renderChartPairs;
 e("pair-order").onchange=renderChartPairs;
 e("pair-favorite").onclick=()=>{
@@ -338,10 +343,6 @@ async function comparePerpetualRisk(event) {
   event.preventDefault();
   const output=e("perpetual-risk-result");
   const key=chartKey(), interval=e("interval").value, symbol=e("symbol").value;
-  if (e("market").value!=="futures" || key!==renderedChartKey) {
-    output.textContent="Affiche d’abord le graphique du perpétuel à tester.";
-    return;
-  }
   const [capital,leverage,reserve,tranche,collateralPct,maintenancePct]=[
     "capital","leverage","reserve","tranche","collateral","maintenance",
   ].map(name=>e("perp-"+name).valueAsNumber);
@@ -350,46 +351,92 @@ async function comparePerpetualRisk(event) {
     output.textContent="Vérifie les frais de trading dans les options avancées.";
     return;
   }
-  const contracts=currentCandles.slice(0,-1);
-  output.textContent="Chargement des clôtures BTC…";
+  const levels=e("perp-levels").valueAsNumber;
+  const low=e("perp-low").valueAsNumber, high=e("perp-high").valueAsNumber;
+  if ((!Number.isNaN(low)||!Number.isNaN(high)) && !(low>0&&high>low)) {
+    output.textContent="Saisis deux bornes positives, avec un prix haut supérieur au prix bas.";
+    return;
+  }
+  const button=e("run-perpetual-backtest");
+  button.disabled=true;
+  output.textContent="Chargement des historiques Futures et BTC Spot…";
   try {
-    const {candles}=await api("/api/candles?market=spot&symbol=BTCUSDT&interval="+interval);
-    const btcByTime=new Map(candles.slice(0,-1).map(({time,close})=>[time,close]));
-    const history=contracts.map(({time,close})=>({time,close,btc:btcByTime.get(time)}))
+    const [contract,btc]=await Promise.all([
+      api("/api/candles?market=futures&symbol="+encodeURIComponent(symbol)+"&interval="+interval),
+      api("/api/candles?market=spot&symbol=BTCUSDT&interval="+interval),
+    ]);
+    if (key!==chartKey()) { output.textContent="La paire ou l’intervalle a changé. Relance le backtest."; return; }
+    const btcByTime=new Map(btc.candles.slice(0,-1).map(({time,close})=>[time,close]));
+    const history=contract.candles.slice(0,-1).map(({time,close})=>({time,close,btc:btcByTime.get(time)}))
       .filter(({close,btc})=>close>0&&btc>0);
-    if (history.length<2) throw Error("Historique synchronisé insuffisant.");
+    if (history.length<2) throw Error("Historique synchronisé insuffisant. Essaie une autre unité graphique.");
     const first=history[0];
     const collateral=collateralPct/100;
-    const quantity=capital*collateral*leverage/first.close;
-    const entryFee=quantity*first.close*fees;
+    const floor=Number.isNaN(low)?first.close*0.97:low;
+    const ceiling=Number.isNaN(high)?first.close*1.03:high;
+    const spacing=(ceiling-floor)/levels;
+    const entries=Array.from({length:levels},(_,index)=>floor+index*spacing);
+    const orderNotional=capital*collateral*leverage/levels;
     function evaluate(limit) {
-      let used=0, minimum=Infinity;
-      for (const point of history) {
-        const pnl=quantity*(point.close-first.close)-entryFee;
-        const equity=capital*point.btc/first.btc*collateral+pnl+used;
-        const maintenance=quantity*point.close*maintenancePct/100;
+      let used=0, minimum=Infinity, realized=0, cycles=0, paid=0;
+      const lots=new Map();
+      for (let index=1;index<history.length;index++) {
+        const point=history[index], previous=history[index-1].close;
+        let exposure=0, unrealized=0;
+        for (const [level,lot] of lots) {
+          if (previous<entries[level]+spacing && point.close>=entries[level]+spacing) {
+            realized+=lot.quantity*(point.close-lot.price);
+            paid+=lot.quantity*point.close*fees;
+            cycles++;
+            lots.delete(level);
+          } else {
+            exposure+=lot.quantity*point.close;
+            unrealized+=lot.quantity*(point.close-lot.price);
+          }
+        }
+        let equity=capital*point.btc/first.btc*collateral+realized+unrealized-paid+used;
+        const maintenance=exposure*maintenancePct/100;
         const excess=equity-maintenance;
         minimum=Math.min(minimum,excess);
-        if (excess<=0) return {used,minimum,breach:point.time};
-        if (excess<=maintenance && used<limit) used+=Math.min(tranche,limit-used);
+        if (exposure>0 && excess<=0) return {used,minimum,breach:point.time,cycles,net:realized+unrealized-paid};
+        if (exposure>0 && excess<=maintenance && used<limit) {
+          const topUp=Math.min(tranche,limit-used);
+          used+=topUp;
+          equity+=topUp;
+        }
+        for (let level=0;level<entries.length;level++) {
+          const fee=orderNotional*fees;
+          if (!lots.has(level) && previous>entries[level] && point.close<=entries[level] &&
+              (exposure+orderNotional)/leverage+fee<=equity) {
+            lots.set(level,{quantity:orderNotional/point.close,price:point.close});
+            exposure+=orderNotional;
+            paid+=fee;
+            equity-=fee;
+          }
+        }
       }
-      return {used,minimum,breach:null};
+      const last=history.at(-1).close;
+      const openPnl=[...lots.values()].reduce((sum,lot)=>sum+lot.quantity*(last-lot.price),0);
+      return {used,minimum,breach:null,cycles,net:realized+openPnl-paid};
     }
     function describe(result) {
       const status=result.breach===null ? "seuil non franchi" :
         "seuil franchi le "+new Date(result.breach*1000).toLocaleString("fr-FR");
-      return status+" · réserve mobilisée "+currency(result.used)+" · marge excédentaire minimale "+currency(result.minimum);
+      return result.cycles+" cycles · PnL grille "+currency(result.net)+" · "+status+" · réserve mobilisée "+currency(result.used)+" · marge excédentaire minimale "+currency(result.minimum);
     }
     output.textContent=pairLabel(symbol)+" · "+history.length+" clôtures "+interval+
       ". Sans renfort : "+describe(evaluate(0))+". Avec renfort : "+describe(evaluate(reserve))+
-      ". Modèle simplifié : frais d’entrée inclus, financement et mouvements intra-bougie exclus.";
+      ". Frais de trading inclus. Financement et mouvements intra-bougie exclus.";
   } catch(error) {
     output.textContent=error.message;
+  } finally {
+    button.disabled=false;
   }
 }
 
 e("perpetual-risk-form").onsubmit=comparePerpetualRisk;
 e("backtest-window").onchange=renderPreview;
+updateGridPanel();
 void refreshState();
 void refreshMarket();
 void refreshChart();
