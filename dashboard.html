@@ -116,6 +116,9 @@ main:has(#mode-backtest[aria-pressed="true"]) #live-grid-draft{display:none}
 <p class="small muted">Budget total maximal de 20 USDT, réserve comprise.</p>
 <button type="submit">Enregistrer les réglages</button>
 <button type="submit" class="secondary" id="live-draft-check">Vérifier sur Aster</button>
+<button type="button" class="secondary" id="live-pilot-start" disabled>Envoyer un ordre d’essai</button>
+<button type="button" class="secondary" id="live-pilot-status">Vérifier le statut de l’essai</button>
+<button type="button" disabled>Lancer le bot automatique</button>
 <p id="live-draft-result" role="status"></p>
 <ul id="live-draft-entries" class="small scroll" aria-label="Aperçu des achats"></ul>
 </form>
@@ -127,7 +130,40 @@ main:has(#mode-backtest[aria-pressed="true"]) #live-grid-draft{display:none}
   const storageKey="hyperbot-aster-live-draft";
   const entries=document.getElementById("live-draft-entries");
   const number=new Intl.NumberFormat("fr-FR",{maximumFractionDigits:12});
-  form.addEventListener("input",()=>{entries.replaceChildren();result.textContent="";});
+  const pilot=document.getElementById("live-pilot-start");
+  const pilotStatus=document.getElementById("live-pilot-status");
+  let candidate=null;
+  function clearPreview() {
+    entries.replaceChildren();
+    candidate=null;
+    pilot.disabled=true;
+    pilot.textContent="Envoyer un ordre d’essai";
+  }
+  form.addEventListener("input",()=>{clearPreview();result.textContent="";});
+  async function showPilotStatus(options) {
+    const response=await fetch("/api/trading/futures-pilot",options);
+    const order=await response.json();
+    if (!response.ok) throw Error(order.error);
+    result.textContent="Ordre "+order.clientOrderId+" · "+order.status+" · "+(order.executedQty??"—")+" HYPE exécuté.";
+  }
+  pilot.onclick=async()=>{
+    if (!candidate) return;
+    const {settings,order}=candidate;
+    if (!confirm("Envoyer un achat limite réel de "+number.format(order.quantity)+
+        " HYPE à "+number.format(order.price)+" USDT sur le compte dédié ?")) return;
+    clearPreview();
+    result.textContent="Envoi de l’ordre d’essai…";
+    try {
+      await showPilotStatus({method:"POST",headers:{"content-type":"application/json"},
+        body:JSON.stringify({...settings,confirm:"HYPEUSDT LONG X1",orderPrice:order.price,orderQuantity:order.quantity})});
+    } catch (error) {
+      result.textContent=error.message+" Vérifie le statut de l’essai avant toute nouvelle tentative.";
+    }
+  };
+  pilotStatus.onclick=async()=>{
+    try { await showPilotStatus(); }
+    catch (error) { result.textContent=error.message; }
+  };
   try {
     const saved=JSON.parse(localStorage.getItem(storageKey) || "{}");
     for (const field of form.querySelectorAll("input[name]")) {
@@ -149,7 +185,7 @@ main:has(#mode-backtest[aria-pressed="true"]) #live-grid-draft{display:none}
     }
     if (event.submitter?.id==="live-draft-check") {
       const button=event.submitter;
-      entries.replaceChildren();
+      clearPreview();
       button.disabled=true;
       result.textContent="Lecture du compte Aster…";
       try {
@@ -158,9 +194,17 @@ main:has(#mode-backtest[aria-pressed="true"]) #live-grid-draft{display:none}
         });
         const check=await response.json();
         if (!response.ok) throw Error(check.error);
+        if (JSON.stringify(Object.fromEntries(new FormData(form)))!==JSON.stringify(settings)) return;
         result.textContent="Compte "+check.account+" · "+
           (check.blockers.length?check.blockers.join(" "):"Contrôles de solde et d’ordres réussis.")+
-          " · Exécution réelle indisponible.";
+          (check.pilotEnabled?" · Pilote autorisé.":" · Pilote indisponible.")+
+          " · Grille automatique indisponible.";
+        const order=check.plan?.entries.find(entry=>entry.notional<Number(settings.btcCollateral));
+        if (check.pilotEnabled && order) {
+          candidate={settings,order};
+          pilot.disabled=false;
+          pilot.textContent="Tester "+number.format(order.quantity)+" HYPE à "+number.format(order.price)+" USDT";
+        }
         if (check.plan?.entries.length) {
           result.textContent+=" · "+check.plan.entries.length+" achat(s) candidat(s), "+
             number.format(check.plan.total)+" USDT au total, hors frais.";

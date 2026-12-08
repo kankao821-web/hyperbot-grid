@@ -215,7 +215,11 @@ async function futuresPreflight(req,res,pilot=false) {
     const order=await submit({price:String(candidate.price),quantity:String(candidate.quantity)});
     return json(res,200,{clientOrderId:order.clientOrderId,status:order.status,executedQty:order.executedQty});
   }
-  return json(res,200,{account:credentials.userAddress,blockers,plan,executionEnabled:false});
+  const dedicated=process.env.ASTER_DEDICATED_ACCOUNT;
+  const accountMatches=addressOK(dedicated) && credentials.userAddress.toLowerCase()===dedicated.toLowerCase();
+  if (!accountMatches) blockers.push("L’API Wallet ne correspond pas au compte dédié configuré.");
+  const pilotEnabled=accountMatches && process.env.ASTER_ENABLE_SINGLE_PILOT==="true" && blockers.length===0;
+  return json(res,200,{account:credentials.userAddress,blockers,plan,pilotEnabled,executionEnabled:false});
 }
 
 async function gridLabAsterDiagnostic(res) {
