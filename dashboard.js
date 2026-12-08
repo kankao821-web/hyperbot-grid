@@ -836,7 +836,8 @@ async function comparePerpetualRisk(event) {
     const reinvest=backtestMode && !optimize && e("reinvest-enabled").checked;
     const share=e("reinvest-share").valueAsNumber/100;
     const extraBudget=e("reinvest-budget").valueAsNumber;
-    const maxGrids=e("reinvest-max").valueAsNumber;
+    const botLimit=e("reinvest-max");
+    const maxGrids=botLimit.value==="" ? Infinity : botLimit.valueAsNumber;
     const minimumPurchase=e("reinvest-min").valueAsNumber;
     function evaluate(limit, period=history, settings={lowerPrice:floor,upperPrice:ceiling,levels}, compound=false, record=false) {
       const first=period[0];
