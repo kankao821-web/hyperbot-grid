@@ -705,6 +705,7 @@ function setWorkspaceMode(backtest) {
   }
   e("run-perpetual-backtest").hidden=!backtest;
   e("reinvest-panel").hidden=!backtest;
+  e("perp-minimum-orders-field").hidden=!backtest;
   e("spot-backtest-controls").hidden=!backtest;
   e("spot-backtest-controls").open=backtest;
   e("perpetual-risk-result").textContent="";
@@ -809,6 +810,17 @@ e("follow-grid").onchange=()=>{const market=e("market").value;syncChartToGrid();
 
 window.addEventListener("error",ev=>{const box=e("api-message");if(box)box.textContent="Erreur JavaScript : "+String(ev.message||"inconnue")});
 window.addEventListener("unhandledrejection",ev=>{const box=e("api-message");if(box)box.textContent="Erreur de chargement : "+String(ev.reason?.message||ev.reason||"inconnue")});
+function minimumPerpetualQuantity(price, filters) {
+  const lot=filters?.find(filter=>filter.filterType==="LOT_SIZE");
+  const notionalFilter=filters?.find(filter=>filter.filterType==="MIN_NOTIONAL");
+  const minimum=Number(lot?.minQty), step=Number(lot?.stepSize);
+  const notional=Number(notionalFilter?.notional ?? notionalFilter?.minNotional ?? 0);
+  if (!(minimum>0 && step>0 && notional>=0)) {
+    throw Error("Minimum d’ordre Aster indisponible pour cette paire.");
+  }
+  const increments=Math.max(0,Math.ceil((notional/price-minimum)/step-1e-10));
+  return Number((minimum+increments*step).toPrecision(14));
+}
 async function comparePerpetualRisk(event) {
   event.preventDefault();
   const output=e("perpetual-risk-result");
@@ -818,6 +830,7 @@ async function comparePerpetualRisk(event) {
     "capital","leverage","reserve","collateral","maintenance",
   ].map(name=>e("perp-"+name).valueAsNumber);
   const fees=e("perp-fees").valueAsNumber/10000;
+  const minimumOrders=backtestMode && e("perp-minimum-orders").checked;
   const optimize=!backtestMode || event.submitter?.id==="optimize-perpetual";
   if (!(fees>=0 && fees<=0.01)) {
     output.textContent="Vérifie les frais de trading dans les options avancées.";
@@ -844,6 +857,13 @@ async function comparePerpetualRisk(event) {
     const history=contract.map(({time,close,high,low})=>({time,close,high,low,btc:btcByTime.get(time)}))
       .filter(({close,btc})=>close>0&&btc>0);
     if (history.length<2) throw Error("Historique synchronisé insuffisant. Essaie une autre unité graphique.");
+    let filters;
+    if (minimumOrders) {
+      filters=chartPairs.futures.find(pair=>pair.symbol===symbol)?.filters;
+      if (!filters) filters=(await api("/api/symbols?market=futures")).all.find(pair=>pair.symbol===symbol)?.filters;
+      if (initialMode!==backtestMode || key!==chartIdentity()) return;
+      minimumPerpetualQuantity(history[0].close,filters);
+    }
     const collateral=collateralPct/100;
     const floor=Number.isNaN(low)?history[0].close*0.97:low;
     const ceiling=Number.isNaN(high)?history[0].close*1.03:high;
@@ -941,20 +961,24 @@ async function comparePerpetualRisk(event) {
           continue;
         }
         for (const grid of grids) {
-          const notional=grid.budget*leverage/settings.levels;
-          const fee=notional*fees;
           if (grid.start>=index) continue;
+          let committed=[...grid.lots.values()].reduce((sum,lot)=>sum+lot.price*lot.quantity,0);
           for (let level=grid.entries.length-1;level>=0;level--) {
             const entryPrice=grid.entries[level];
             if (grid.lots.has(level) || filledExits.get(grid)?.has(level) ||
                 period[index-1].close<entryPrice || point.low>entryPrice) continue;
-            const quantity=notional/entryPrice;
+            const quantity=minimumOrders ? minimumPerpetualQuantity(entryPrice,filters) :
+              grid.budget*leverage/settings.levels/entryPrice;
+            const notional=quantity*entryPrice;
+            const fee=notional*fees;
+            if (minimumOrders && committed+notional>grid.budget*leverage+1e-9) continue;
             const markedNotional=quantity*point.close;
             const openPnl=markedNotional-notional;
             const marginRequired=(exposure+Math.max(notional,markedNotional))/leverage;
             if (marginRequired+fee>equity+Math.min(0,openPnl)) continue;
             grid.lots.set(level,{quantity,price:entryPrice});
             if(record) operations.push({time:point.time,side:"BUY",price:entryPrice,qty:quantity,fee,grid:grids.indexOf(grid)+1});
+            committed+=notional;
             exposure+=markedNotional;
             unrealized+=openPnl;
             paid+=fee;
@@ -1001,6 +1025,7 @@ async function comparePerpetualRisk(event) {
       compound.launches.map((time,index)=>" Grille "+(index+2)+" : "+backtestDay.format(time*1000)+".").join("") : "";
     output.textContent=pairLabel(symbol)+" · "+history.length+" clôtures "+(period?.interval||interval)+
       ". Sans renfort : "+describe(without)+". Avec renfort : "+describe(withReserve)+reinvestment+
+      (minimumOrders?". Taille minimale selon les filtres actuels Aster.":"")+
       ". Ordres simulés aux niveaux touchés par les mèches. Ventes des positions existantes traitées avant les achats. Aucun aller-retour sur un même niveau dans une bougie. Marge évaluée aux clôtures. Funding exclu.";
   } catch(error) {
     output.textContent=error.message;

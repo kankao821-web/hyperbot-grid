@@ -127,6 +127,7 @@ table{border-collapse:collapse;width:100%;font-size:13px}th,td{padding:10px 8px;
 <div class="field"><label for="reinvest-max">Nombre maximal de bots (bot initial inclus)</label><input id="reinvest-max" type="number" min="1" step="1" placeholder="Sans limite" aria-describedby="reinvest-max-hint"><small id="reinvest-max-hint">Laisse vide pour retirer le plafond total. Un bot maximum par jour, heure de Paris.</small></div>
 </div>
 </details>
+<label id="perp-minimum-orders-field" hidden><input id="perp-minimum-orders" type="checkbox" checked style="width:auto"> Acheter le minimum Aster par niveau</label>
 <output id="perp-grid-yield" class="small muted" aria-live="polite"></output>
 <button type="submit" id="optimize-perpetual" class="secondary">Remplir automatiquement</button>
 <button type="submit" id="run-perpetual-backtest" hidden>Lancer le backtest Futures</button>
