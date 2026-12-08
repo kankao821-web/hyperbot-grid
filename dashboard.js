@@ -403,7 +403,7 @@ function renderBacktestReport() {
   const setCursor=index=>{
     cursor.value=String(index);
     const point=timeline[index], candle=candleAt.get(point.time);
-    for(const line of cursors) { line.setAttribute("x1",plotX(index)); line.setAttribute("x2",plotX(index)); }
+    for(const update of cursors) update(index);
     const trades=operations.filter(operation=>operation.time===point.time);
     e("backtest-reading").textContent=reportDate(point.time)+" · Clôture "+currency(candle.close)+
       " · Total "+currency(point.equity)+" · "+point.asset.toFixed(8)+" "+(scenarios.length>1?"BTC":symbol.replace(/USDT$/,""))+
@@ -411,33 +411,68 @@ function renderBacktestReport() {
       (point.spent==null?"":" · BTC acheté pour "+currency(point.spent)+" · Gains gardés en USDT "+currency(point.retained)+" · Achat BTC en attente "+currency(point.pending))+
       " · "+trades.length+" événement(s)";
   };
-  function plotX(index){return 12+index*776/Math.max(1,timeline.length-1)}
-  function plot(title,values,color) {
+  const left=122,right=782,top=16,bottom=116;
+  function plotX(index){return left+index*(right-left)/Math.max(1,timeline.length-1)}
+  function plot(title,values,color,unit="USDT") {
     const figure=document.createElement("figure"), label=document.createElement("figcaption");
-    label.textContent=title;
+    const name=document.createElement("span"), reading=document.createElement("strong");
+    name.textContent=title;
+    label.append(name,reading);
     const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
-    svg.setAttribute("viewBox","0 0 800 125");
-    svg.setAttribute("aria-label",title);
+    svg.setAttribute("viewBox","0 0 800 150");
+    svg.setAttribute("role","img");
+    svg.setAttribute("aria-label",title+" et dates du backtest");
+    const precision=unit==="USDT"?2:8;
     const min=Math.min(...values),max=Math.max(...values);
-    const y=value=>110-(value-min)*95/(max-min||1);
+    const halfRange=Math.max(Math.abs(min)*0.02,10**(-precision));
+    const low=max===min?Math.max(0,min-halfRange):min;
+    const high=max===min?Math.max(max+halfRange,low+halfRange):max;
+    const y=value=>bottom-(value-low)*(bottom-top)/(high-low);
     function shape(tag,attributes) {
       const node=document.createElementNS(svg.namespaceURI,tag);
       for(const [key,value] of Object.entries(attributes)) node.setAttribute(key,value);
       svg.append(node);
       return node;
     }
-    shape("polyline",{points:values.map((v,i)=>plotX(i)+","+y(v)).join(" "),fill:"none",stroke:color,"stroke-width":2});
-    cursors.push(shape("line",{y1:8,y2:117,stroke:"#a5b4c7","stroke-dasharray":"4 4"}));
-    svg.addEventListener("pointermove",event=>{
-      const rect=svg.getBoundingClientRect();
-      const position=(event.clientX-rect.left)/rect.width;
-      setCursor(Math.min(timeline.length-1,Math.max(0,Math.round((position*800-12)*(timeline.length-1)/776))));
+    function axisText(x,ordinate,text,anchor) {
+      const node=shape("text",{x,y:ordinate,"text-anchor":anchor,fill:"#b8c5d6","font-size":15});
+      node.textContent=text;
+    }
+    for (const tick of [high,(low+high)/2,low]) {
+      const ordinate=y(tick);
+      shape("line",{x1:left,x2:right,y1:ordinate,y2:ordinate,stroke:"#283443"});
+      axisText(left-8,ordinate+4,fmt(tick,precision),"end");
+    }
+    const dateIndices=[...new Set([0,Math.floor((timeline.length-1)/2),timeline.length-1])];
+    dateIndices.forEach((index,position)=>{
+      const date=new Date(timeline[index].time*1000).toLocaleDateString("fr-FR");
+      axisText(plotX(index),140,date,position===0?"start":position===dateIndices.length-1?"end":"middle");
     });
+    shape("polyline",{points:values.map((v,i)=>plotX(i)+","+y(v)).join(" "),fill:"none",stroke:color,"stroke-width":2});
+    const line=shape("line",{y1:top,y2:bottom,stroke:"#a5b4c7","stroke-dasharray":"4 4"});
+    const dot=shape("circle",{r:4.5,fill:color,stroke:"#111720","stroke-width":1.5});
+    cursors.push(index=>{
+      const x=plotX(index);
+      line.setAttribute("x1",x);
+      line.setAttribute("x2",x);
+      dot.setAttribute("cx",x);
+      dot.setAttribute("cy",y(values[index]));
+      reading.textContent=reportDate(timeline[index].time)+" · "+fmt(values[index],precision)+" "+unit;
+    });
+    function pointAt(event) {
+      const rect=svg.getBoundingClientRect();
+      if (!rect.width) return;
+      const position=(event.clientX-rect.left)*800/rect.width;
+      const index=Math.round((position-left)*(timeline.length-1)/(right-left));
+      setCursor(Math.min(timeline.length-1,Math.max(0,index)));
+    }
+    svg.addEventListener("pointermove",pointAt);
+    svg.addEventListener("pointerdown",pointAt);
     figure.append(label,svg);
     plots.append(figure);
   }
   if(used!=null) plot("Renforts cumulés (USDT)",timeline.map(point=>first.cash-point.cash),"#e8bf74");
-  plot(scenarios.length>1?"Quantité de BTC détenue":"Quantité de "+symbol.replace(/USDT$/,""),timeline.map(point=>point.asset),"#e8bf74");
+  plot(scenarios.length>1?"Quantité de BTC détenue":"Quantité de "+symbol.replace(/USDT$/,""),timeline.map(point=>point.asset),"#e8bf74",scenarios.length>1?"BTC":symbol.replace(/USDT$/,""));
   if (last.assetValue!=null) plot("Valeur du BTC détenu (USDT)",timeline.map(point=>point.assetValue),"#ce9bf2");
   plot("Réserve totale valorisée (USDT)",timeline.map(point=>point.equity),"#45dbb1");
   plot("Réserve de renfort disponible (USDT)",timeline.map(point=>point.cash),"#7e9efe");
