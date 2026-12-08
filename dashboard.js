@@ -831,7 +831,7 @@ async function comparePerpetualRisk(event) {
     if (initialMode!==backtestMode) return;
     if (key!==chartIdentity()) { output.textContent="La paire ou l’intervalle a changé. Relance le backtest."; return; }
     const btcByTime=new Map(btc.map(({time,close})=>[time,close]));
-    const history=contract.map(({time,close})=>({time,close,btc:btcByTime.get(time)}))
+    const history=contract.map(({time,close,high,low})=>({time,close,high,low,btc:btcByTime.get(time)}))
       .filter(({close,btc})=>close>0&&btc>0);
     if (history.length<2) throw Error("Historique synchronisé insuffisant. Essaie une autre unité graphique.");
     const collateral=collateralPct/100;
@@ -853,19 +853,23 @@ async function comparePerpetualRisk(event) {
       let lastBotDay=backtestDay.format(first.time*1000);
       const timeline=[{time:first.time,topUps:0,equity:capital+limit,asset:capital/first.btc,assetValue:capital,cash:limit,retained:0,pending:0,spent:0}];
       for (let index=1;index<period.length;index++) {
-        const point=period[index], previous=period[index-1].close;
+        const point=period[index];
+        const filledExits=new Map();
         let exposure=0, unrealized=0;
         for (const grid of grids) {
           for (const [level,lot] of grid.lots) {
-            if (previous<grid.entries[level]+spacing && point.close>=grid.entries[level]+spacing) {
-              realized+=lot.quantity*(point.close-lot.price);
-              paid+=lot.quantity*point.close*fees;
+            const exitPrice=grid.entries[level]+spacing;
+            if (point.high>=exitPrice) {
+              realized+=lot.quantity*(exitPrice-lot.price);
+              paid+=lot.quantity*exitPrice*fees;
               cycles++;
-              const cycleNet=lot.quantity*(point.close-lot.price-(point.close+lot.price)*fees);
+              const cycleNet=lot.quantity*(exitPrice-lot.price-(exitPrice+lot.price)*fees);
               closedNet+=cycleNet;
               if (compound) grid.reserve+=Math.max(0,cycleNet)*(1-share);
-              if(record) operations.push({time:point.time,side:"SELL",price:point.close,qty:lot.quantity,fee:lot.quantity*point.close*fees,realizedNet:cycleNet,grid:grids.indexOf(grid)+1});
+              if(record) operations.push({time:point.time,side:"SELL",price:exitPrice,qty:lot.quantity,fee:lot.quantity*exitPrice*fees,realizedNet:cycleNet,grid:grids.indexOf(grid)+1});
               grid.lots.delete(level);
+              if (!filledExits.has(grid)) filledExits.set(grid,new Set());
+              filledExits.get(grid).add(level);
             } else {
               exposure+=lot.quantity*point.close;
               unrealized+=lot.quantity*(point.close-lot.price);
@@ -928,15 +932,22 @@ async function comparePerpetualRisk(event) {
         for (const grid of grids) {
           const notional=grid.budget*leverage/settings.levels;
           const fee=notional*fees;
-          for (let level=0;grid.start<index && level<grid.entries.length;level++) {
-            if (!grid.lots.has(level) && previous>grid.entries[level] && point.close<=grid.entries[level] &&
-                (exposure+notional)/leverage+fee<=equity) {
-              grid.lots.set(level,{quantity:notional/point.close,price:point.close});
-              if(record) operations.push({time:point.time,side:"BUY",price:point.close,qty:notional/point.close,fee,grid:grids.indexOf(grid)+1});
-              exposure+=notional;
-              paid+=fee;
-              equity-=fee;
-            }
+          if (grid.start>=index) continue;
+          for (let level=grid.entries.length-1;level>=0;level--) {
+            const entryPrice=grid.entries[level];
+            if (grid.lots.has(level) || filledExits.get(grid)?.has(level) ||
+                period[index-1].close<entryPrice || point.low>entryPrice) continue;
+            const quantity=notional/entryPrice;
+            const markedNotional=quantity*point.close;
+            const openPnl=markedNotional-notional;
+            const marginRequired=(exposure+Math.max(notional,markedNotional))/leverage;
+            if (marginRequired+fee>equity+Math.min(0,openPnl)) continue;
+            grid.lots.set(level,{quantity,price:entryPrice});
+            if(record) operations.push({time:point.time,side:"BUY",price:entryPrice,qty:quantity,fee,grid:grids.indexOf(grid)+1});
+            exposure+=markedNotional;
+            unrealized+=openPnl;
+            paid+=fee;
+            equity+=openPnl-fee;
           }
         }
         if(record) timeline.push(snapshot());
@@ -979,7 +990,7 @@ async function comparePerpetualRisk(event) {
       compound.launches.map((time,index)=>" Grille "+(index+2)+" : "+backtestDay.format(time*1000)+".").join("") : "";
     output.textContent=pairLabel(symbol)+" · "+history.length+" clôtures "+(period?.interval||interval)+
       ". Sans renfort : "+describe(without)+". Avec renfort : "+describe(withReserve)+reinvestment+
-      ". Frais de trading inclus. Financement et mouvements intra-bougie exclus.";
+      ". Ordres simulés aux niveaux touchés par les mèches. Ventes des positions existantes traitées avant les achats. Aucun aller-retour sur un même niveau dans une bougie. Marge évaluée aux clôtures. Funding exclu.";
   } catch(error) {
     output.textContent=error.message;
   } finally {
